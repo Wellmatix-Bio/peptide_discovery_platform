@@ -15,8 +15,8 @@ export interface paths {
         put?: never;
         /**
          * Run Food Digestion
-         * @description Run the digestion engine now, on uploaded or library proteins, and return the theoretical fragments with their positions plus a cleavage map. It is the same engine and default
-         *     settings as stage s03 of the food pipeline, so these fragments are the ones a pipeline run starts from. Synchronous: at most 50 proteins and 30,000 residues.
+         * @description Run the digestion engine now, on uploaded proteins, library proteins or the proteins a food run used (`job_id`), and return the theoretical fragments with their positions plus a cleavage map.
+         *     It is the same engine and default settings as stage s03 of the food pipeline, so these fragments are the ones a pipeline run starts from. Synchronous: at most 50 proteins and 30,000 residues.
          */
         post: operations["run_food_digestion_api_v1_food_digestion_run_post"];
         delete?: never;
@@ -147,6 +147,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/food/{job_id}/assay-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Assay Results
+         * @description The assay results stored for the run, grouped by peptide, or for one peptide when `peptide_id` is given; empty before any is saved.
+         */
+        get: operations["get_food_assay_results_api_v1_jobs_food__job_id__assay_results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/food/{job_id}/cancel": {
         parameters: {
             query?: never;
@@ -161,6 +181,49 @@ export interface paths {
          * @description Stop a running food job. `cancelling` while it winds down, `failed` when it had already ended; the status route then reads `cancelled`.
          */
         post: operations["cancel_food_job_api_v1_jobs_food__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/assay-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Assay Result
+         * @description Record one assay result for a ranked peptide of a finished run. It is stored under the peptide's id in the run's `assays.json`, as an observation of its own: it never changes the peptide's
+         *     rank, predictions or evidence class, and the candidate files are not touched. `is_test_data` must be given. 404 when the run is unknown or unfinished, or the peptide is not ranked in it; 409 when the file kept changing while saving.
+         */
+        post: operations["post_food_assay_result_api_v1_jobs_food__job_id__candidates__peptide_id__assay_results_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/ingredient-assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Ingredient Assessment
+         * @description Module D for one ranked peptide of a finished run, made from one protein of the run: the theoretical yield, the best enzymatic production route and the molecular properties. Every yield figure
+         *     is an assumption until a pilot verifies it. A designed peptide has no enzymatic route (it is in no food protein as written): 422. 404 for an unknown run or peptide; 422 when the protein is not
+         *     one of the run's or does not contain the peptide, or for settings the digestion engine refuses.
+         */
+        post: operations["post_food_ingredient_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__ingredient_assessment_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -199,6 +262,26 @@ export interface paths {
          * @description CSV for the biology review: the shortlisted peptides in shortlist order, then the reference controls. Assay design, decision, reviewer and comments are left empty.
          */
         get: operations["get_food_experiment_sheet_api_v1_jobs_food__job_id__experiment_sheet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/proteins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Run Proteins
+         * @description The proteins a food run used, from its saved proteins.fasta, with their food source, allergen-source flag and cluster where the run has recorded them. Available as soon as the run is accepted.
+         */
+        get: operations["get_food_run_proteins_api_v1_jobs_food__job_id__proteins_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -500,6 +583,90 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AssayResult
+         * @description One assay result as stored under its peptide in the run's candidates file.
+         */
+        AssayResult: {
+            /** Cell Model */
+            cell_model: string;
+            /** Concentration */
+            concentration: number;
+            /**
+             * Endpoint
+             * @enum {string}
+             */
+            endpoint: "Active GLP-1" | "Total GLP-1";
+            /** Id */
+            id: string;
+            /** Is Test Data */
+            is_test_data: boolean;
+            /**
+             * Material
+             * @enum {string}
+             */
+            material: "Purified peptide" | "Hydrolysate" | "Intact protein";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "Inconclusive" | "Positive" | "Negative";
+            /** Peptide Id */
+            peptide_id: string;
+            /**
+             * Qc
+             * @enum {string}
+             */
+            qc: "Pending" | "Pass" | "Fail";
+            /** Recorded At */
+            recorded_at: string;
+            /** Replicates */
+            replicates: number;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "µM" | "nM" | "mg/mL" | "µg/mL";
+        };
+        /**
+         * AssayResultInput
+         * @description What the biology team reports about one assay of one peptide (the fields of the dashboard's assay form). It is an observation: it never changes a peptide's rank, its predictions or its evidence class.
+         */
+        AssayResultInput: {
+            /** Cell Model */
+            cell_model: string;
+            /** Concentration */
+            concentration: number;
+            /**
+             * Endpoint
+             * @enum {string}
+             */
+            endpoint: "Active GLP-1" | "Total GLP-1";
+            /** Is Test Data */
+            is_test_data: boolean;
+            /**
+             * Material
+             * @enum {string}
+             */
+            material: "Purified peptide" | "Hydrolysate" | "Intact protein";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "Inconclusive" | "Positive" | "Negative";
+            /**
+             * Qc
+             * @enum {string}
+             */
+            qc: "Pending" | "Pass" | "Fail";
+            /** Replicates */
+            replicates: number;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "µM" | "nM" | "mg/mL" | "µg/mL";
+        };
         /** BriefFields */
         BriefFields: {
             /**
@@ -1081,6 +1248,11 @@ export interface components {
              */
             fasta?: string | null;
             /**
+             * Job Id
+             * @description Run mode: the job id of a food run; its proteins (the run's saved proteins.fasta) are digested.
+             */
+            job_id?: string | null;
+            /**
              * Library Proteins
              * @description Library mode: substrate ids from GET /api/v1/food/library/proteins.
              */
@@ -1115,6 +1287,11 @@ export interface components {
              * @description Run only these proteases: each alone and, when two or more are chosen, together in digestion order (gastric, then intestinal). Not together with pathways.
              */
             proteases?: ("pepsin" | "trypsin" | "chymotrypsin")[] | null;
+            /**
+             * Protein Ids
+             * @description With job_id: digest only these proteins of the run (ids from GET /api/v1/jobs/food/{job_id}/proteins); all of them when omitted.
+             */
+            protein_ids?: string[] | null;
         };
         /** DigestionResponse */
         DigestionResponse: {
@@ -1213,6 +1390,26 @@ export interface components {
             s07_structure_mechanism: components["schemas"]["Stage7Request"];
             s08_safety_developability: components["schemas"]["Stage8Request"];
             s09_synthesis_cmc: components["schemas"]["Stage9Request"];
+        };
+        /** FoodAssayResultSaved */
+        FoodAssayResultSaved: {
+            /** @description The stored result, with its id and the time the server recorded it. */
+            record: components["schemas"]["AssayResult"];
+        };
+        /** FoodAssayResultsResponse */
+        FoodAssayResultsResponse: {
+            /**
+             * Assay Results
+             * @description Grouped by peptide, in the order saved within each.
+             */
+            assay_results?: components["schemas"]["AssayResult"][];
+            /** Job Id */
+            job_id: string;
+            /**
+             * Peptide Id
+             * @description The peptide the list is limited to; null for every peptide of the run.
+             */
+            peptide_id?: string | null;
         };
         /** FoodCreateRequest */
         FoodCreateRequest: {
@@ -1400,6 +1597,89 @@ export interface components {
              */
             summary: string;
         };
+        /** FoodIngredientAssessment */
+        FoodIngredientAssessment: {
+            /** Aromatic Fraction */
+            aromatic_fraction: number;
+            /** Available Mass Mg */
+            available_mass_mg: number | null;
+            /** Cysteine Count */
+            cysteine_count: number;
+            /**
+             * Internal Cleavage Sites
+             * @description Every cut inside the peptide by the end of the route: position in the peptide, residue and the enzymes.
+             */
+            internal_cleavage_sites: {
+                [key: string]: unknown;
+            }[];
+            /** Length */
+            length: number;
+            /**
+             * Max Yield Mg
+             * @description Copies in the protein x peptide mass / protein mass x available mass, assuming complete release; null without an available mass.
+             */
+            max_yield_mg: number | null;
+            /** Monoisotopic Mass */
+            monoisotopic_mass: number;
+            /** Mz Plus1 */
+            mz_plus1: number;
+            /** Mz Plus2 */
+            mz_plus2: number;
+            /** Net Charge Ph7 4 */
+            net_charge_ph7_4: number;
+            /** Peptide Id */
+            peptide_id: string;
+            /**
+             * Production Route
+             * @description The best release route of the settings (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).
+             */
+            production_route: {
+                [key: string]: unknown;
+            };
+            /** Protein Id */
+            protein_id: string;
+            /**
+             * Release Verdict
+             * @description intact, needs_missed_cleavages, destroyed_in_later_stage or not_released.
+             */
+            release_verdict: string;
+            /** Sequence */
+            sequence: string;
+            /**
+             * Status
+             * @description Theoretical figures: a prediction until a pilot batch verifies them, never a measurement.
+             * @default ASSUMPTION
+             * @constant
+             */
+            status: "ASSUMPTION";
+            /**
+             * Yield Fraction
+             * @description The share of the protein mass that can become the peptide.
+             */
+            yield_fraction: number;
+        };
+        /** FoodIngredientRequest */
+        FoodIngredientRequest: {
+            /**
+             * Available Mass Mg
+             * @description Mass of that protein available, in mg. Optional: without it the maximum yield is null and only the yield fraction is given.
+             */
+            available_mass_mg?: number | null;
+            /** Max Missed Cleavages */
+            max_missed_cleavages?: number | null;
+            /** Pathways */
+            pathways?: string[] | null;
+            /**
+             * Proteases
+             * @description Digestion settings, as for the digestion route; the run's default pathways when omitted. Not together with pathways.
+             */
+            proteases?: ("pepsin" | "trypsin" | "chymotrypsin")[] | null;
+            /**
+             * Protein Id
+             * @description The protein of the run to make the peptide from: one of the peptide's parents (GET /api/v1/jobs/food/{job_id}/proteins).
+             */
+            protein_id: string;
+        };
         /** FoodJobResultsResponse */
         FoodJobResultsResponse: {
             /**
@@ -1581,12 +1861,25 @@ export interface components {
             /** Parent Clusters */
             parent_clusters?: string[];
             /**
+             * Parent Summary
+             * @description Counts for `parents`: `n_origins` (entries in `parents`), `n_proteins` (distinct proteins), `n_clusters` and `clusters` (`cluster`, `source`, `n_proteins`; largest first, then by name), `n_proteins_without_cluster` (proteins the run's cluster file does not list), and the distinct `pathways` and `food_sources`. For a designed peptide it counts its template's parents.
+             */
+            parent_summary?: {
+                [key: string]: unknown;
+            };
+            /**
              * Parents
-             * @description Every protein the peptide comes from, with position, pathway, enzymes and pH.
+             * @description Every protein the peptide comes from, with position, pathway, enzymes and pH. For a designed peptide they are its template's parents (see `parents_are_template`).
              */
             parents?: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Parents Are Template
+             * @description True for a designed peptide (SYNTHETIC_DESIGN): `parents` are the proteins of the template fragment it was edited from; the designed sequence does not occur in them as written.
+             * @default false
+             */
+            parents_are_template: boolean;
             /**
              * Pareto Front
              * @description Pareto front of the peptide in the model-stage pool (1: no pooled peptide beats it on every objective). Separate from rank and shortlist_position.
@@ -1666,6 +1959,39 @@ export interface components {
                 [key: string]: unknown;
             };
             record: components["schemas"]["ReviewRecord"];
+        };
+        /** FoodRunProtein */
+        FoodRunProtein: {
+            /** Accession */
+            accession: string;
+            /**
+             * Allergen Source
+             * @description True or false when the library or the upload says so, null when not established.
+             */
+            allergen_source?: boolean | null;
+            /**
+             * Cluster
+             * @description The protein's cluster in this run, once the worker has assigned them.
+             */
+            cluster?: string | null;
+            /** Food Source */
+            food_source?: string | null;
+            /** Length */
+            length: number;
+            /** Protein Family */
+            protein_family?: string | null;
+            /** Protein Id */
+            protein_id: string;
+        };
+        /** FoodRunProteinsResponse */
+        FoodRunProteinsResponse: {
+            /** Job Id */
+            job_id: string;
+            /**
+             * Proteins
+             * @description The proteins the run used, in the order of its FASTA.
+             */
+            proteins?: components["schemas"]["FoodRunProtein"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3620,6 +3946,39 @@ export interface operations {
             };
         };
     };
+    get_food_assay_results_api_v1_jobs_food__job_id__assay_results_get: {
+        parameters: {
+            query?: {
+                peptide_id?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodAssayResultsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_food_job_api_v1_jobs_food__job_id__cancel_post: {
         parameters: {
             query?: never;
@@ -3638,6 +3997,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelJobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_food_assay_result_api_v1_jobs_food__job_id__candidates__peptide_id__assay_results_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                peptide_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssayResultInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodAssayResultSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_food_ingredient_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__ingredient_assessment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                peptide_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoodIngredientRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodIngredientAssessment"];
                 };
             };
             /** @description Validation Error */
@@ -3703,6 +4134,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_run_proteins_api_v1_jobs_food__job_id__proteins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodRunProteinsResponse"];
                 };
             };
             /** @description Validation Error */

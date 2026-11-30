@@ -25,6 +25,7 @@ LINEAGE = ("template_peptide_id", "template_sequence", "template_origin_type", "
 
 class FoodGeneration(CandidateStage):
     name = "s04_food_generation"
+    snapshot = False  # recomputed from the digestion output, the evidence and the seed
     requires = {"origin_type", "parents"}
     produces: set[str] = set()
 

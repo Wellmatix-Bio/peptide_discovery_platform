@@ -68,9 +68,8 @@ class TestFoodCandidate:
     def test_it_survives_a_save_and_reload_as_a_food_candidate(self):
         c = candidate(parents=[parent(allergen_source=True, enzymes=["trypsin"], ph=7.5)], predictions={"x": 1})
         back = FoodCandidate.model_validate_json(c.model_dump_json())
-        assert back == c
-        assert back.parents[0].enzymes == ["trypsin"]
-        assert back.any_parent_allergen_source is True
+        assert back.parents[0].enzymes == ["trypsin"] and back.predictions == c.predictions
+        assert {"allergen_source", "food_source", "protein_version", "protein_checksum", "protein_n_terminus", "protein_c_terminus"}.isdisjoint(c.model_dump()["parents"][0])  # saved once per run
 
     def test_its_fields_count_as_present_for_stage_preconditions(self):
         assert {"origin_type", "parents"} <= candidate().present_fields()

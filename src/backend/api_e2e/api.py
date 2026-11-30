@@ -46,6 +46,10 @@ from schemas.e2e_config import validate_job_config
 from food.pipeline.run_config import FOOD_REQUIRED_WEIGHT_FILES, FoodRunConfig
 from food.shared.dossier import (FoodDossier, ReviewRecord, ReviewRequest, build_dossier, dossier_html, experiment_sheet_csv, gate_summary, latest, new_record, parse_log, ranking_summary)
 from food.shared.dossier_pdf import dossier_pdf
+from food.e_validation.stage import ConcurrentUpdate, UnknownPeptide, add_assay_result, assay_results
+from food.shared.entities import AssayResult, AssayResultInput
+from food.shared.protein_facts import load_protein_facts, parent_summary, restore_parent_facts
+from food.shared.run_store import restore_candidate_entities
 from schemas.immuno_config import CYTOKINE_MODELS, DEFAULT_BATCH_SIZE, IMMUNO_MAX_PEPTIDES, REQUIRED_WEIGHT_FILES, ImmunoRunConfig
 from schemas.stage_configs import CosmeticE2ERequest, E2ERequest, MetabolicE2ERequest, resolve_params
 
@@ -823,6 +827,8 @@ class DigestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fasta: str | None = Field(default=None, min_length=1, description="Upload mode: the proteins as FASTA text.")
     library_proteins: list[str] | None = Field(default=None, min_length=1, description="Library mode: substrate ids from GET /api/v1/food/library/proteins.")
+    job_id: str | None = Field(default=None, min_length=1, description="Run mode: the job id of a food run; its proteins (the run's saved proteins.fasta) are digested.")
+    protein_ids: list[str] | None = Field(default=None, min_length=1, description="With job_id: digest only these proteins of the run (ids from GET /api/v1/jobs/food/{job_id}/proteins); all of them when omitted.")
     pathways: list[str] | None = Field(default=None, min_length=1, description="Pathway ids from GET /api/v1/food/digestion/settings; all of them when omitted. Not together with proteases.")
     proteases: list[Literal["pepsin", "trypsin", "chymotrypsin"]] | None = Field(default=None, min_length=1, description="Run only these proteases: each alone and, when two or more are chosen, together in digestion order (gastric, then intestinal). Not together with pathways.")
     max_missed_cleavages: int | None = Field(default=None, ge=0, le=4, description="Cleavage sites a fragment may contain; the default settings use 2.")
@@ -833,10 +839,12 @@ class DigestionRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_input(self):
-        if (self.fasta is None) == (self.library_proteins is None):
-            raise ValueError("send either fasta or library_proteins, not both and not neither")
+        if sum(x is not None for x in (self.fasta, self.library_proteins, self.job_id)) != 1:
+            raise ValueError("send exactly one of fasta, library_proteins or job_id")
         if self.pathways is not None and self.proteases is not None:
             raise ValueError("send either pathways or proteases, not both")
+        if self.protein_ids is not None and self.job_id is None:
+            raise ValueError("protein_ids go with job_id")
         return self
 
 
@@ -932,10 +940,17 @@ def food_digestion_settings():
 
 @app.post("/api/v1/food/digestion/run", response_model=DigestionResponse)
 def run_food_digestion(request: DigestionRequest):
-    """Run the digestion engine now, on uploaded or library proteins, and return the theoretical fragments with their positions plus a cleavage map. It is the same engine and default
-    settings as stage s03 of the food pipeline, so these fragments are the ones a pipeline run starts from. Synchronous: at most 50 proteins and 30,000 residues."""
+    """Run the digestion engine now, on uploaded proteins, library proteins or the proteins a food run used (`job_id`), and return the theoretical fragments with their positions plus a cleavage map.
+    It is the same engine and default settings as stage s03 of the food pipeline, so these fragments are the ones a pipeline run starts from. Synchronous: at most 50 proteins and 30,000 residues."""
     library = food_library()
-    if request.library_proteins is not None:
+    if request.job_id is not None:
+        substrates = _food_run_proteins(request.job_id)
+        if request.protein_ids is not None:
+            missing = [i for i in request.protein_ids if i not in {s.substrate_id for s in substrates}]
+            if missing:
+                raise HTTPException(422, {"message": "Not proteins of this run: " + ", ".join(missing), "missing": missing})
+            substrates = [s for s in substrates if s.substrate_id in request.protein_ids]
+    elif request.library_proteins is not None:
         try:
             substrates = library.substrates(library.resolve(request.library_proteins))
         except UnknownLibraryProteins as exc:
@@ -1199,7 +1214,9 @@ class FoodRankedPeptide(BaseModel):
     pareto_front: int | None = Field(default=None, description="Pareto front of the peptide in the model-stage pool (1: no pooled peptide beats it on every objective). Separate from rank and shortlist_position.")
     objective_values: dict[str, float | None] = Field(default_factory=dict, description="The peptide's value on each objective the run used (0 to 1, higher is the favourable outcome; for a model it is the ranking value, not the model's own output). Empty when the run did not record its objectives.")
     shortlist_reason: str | None = Field(default=None, description="Why the peptide is on the shortlist or not: not eligible (its evidence), left off (a model calls it unfavourable), skipped (same family or designed-peptide limit) or not needed (list full).")
-    parents: list[dict] = Field(default_factory=list, description="Every protein the peptide comes from, with position, pathway, enzymes and pH.")
+    parents: list[dict] = Field(default_factory=list, description="Every protein the peptide comes from, with position, pathway, enzymes and pH. For a designed peptide they are its template's parents (see `parents_are_template`).")
+    parents_are_template: bool = Field(default=False, description="True for a designed peptide (SYNTHETIC_DESIGN): `parents` are the proteins of the template fragment it was edited from; the designed sequence does not occur in them as written.")
+    parent_summary: dict = Field(default_factory=dict, description="Counts for `parents`: `n_origins` (entries in `parents`), `n_proteins` (distinct proteins), `n_clusters` and `clusters` (`cluster`, `source`, `n_proteins`; largest first, then by name), `n_proteins_without_cluster` (proteins the run's cluster file does not list), and the distinct `pathways` and `food_sources`. For a designed peptide it counts its template's parents.")
     parent_clusters: list[str] = Field(default_factory=list)
     any_parent_allergen_source: bool | None = Field(default=None, description="True if a parent is an allergen source, false if none is, null if unknown.")
     digestion_product_type: str | None = Field(default=None, description="FINAL_PRODUCT or INTERMEDIATE_PRODUCT for a digestion-derived peptide; null for a designed peptide.")
@@ -1242,7 +1259,7 @@ _FOOD_EVIDENCE_KEYS = ("evidence_type", "evidence_gate_passed", "evidence_applie
                        "template_evidence_study", "template_evidence_assay", "template_evidence_food_derivation", "template_evidence_tier")
 
 
-def _food_peptide(candidate: dict, review: dict | None = None, objectives: list[str] | None = None) -> FoodRankedPeptide:
+def _food_peptide(candidate: dict, review: dict | None = None, objectives: list[str] | None = None, clusters: dict | None = None) -> FoodRankedPeptide:
     preds = candidate.get("predictions") or {}
     ranking, screening, cleavage = preds.get("ranking") or {}, preds.get("screening") or {}, preds.get("cleavage") or {}
     return FoodRankedPeptide(
@@ -1257,6 +1274,8 @@ def _food_peptide(candidate: dict, review: dict | None = None, objectives: list[
         objective_values={o: ranking.get(o, screening.get(o)) for o in objectives or []},
         shortlist_reason=ranking.get("shortlist_reason"),
         parents=candidate.get("parents") or [],
+        parents_are_template=candidate["origin_type"] == "SYNTHETIC_DESIGN",
+        parent_summary=parent_summary(candidate.get("parents") or [], clusters or {}),
         parent_clusters=candidate.get("parent_clusters") or [],
         any_parent_allergen_source=candidate.get("any_parent_allergen_source"),
         scores={k: ranking.get(k, cleavage.get(k)) for k in _FOOD_SCORE_KEYS if ranking.get(k, cleavage.get(k)) is not None},
@@ -1303,14 +1322,11 @@ def get_food_job_results(job_id: str):
     response = FoodJobResultsResponse(job_id=name, run_id=run_id, status=status, n_final=status_payload.get("n_final"))
     if status != "success":
         return response
-    ranked_path = storage.join(run_dir, "candidates", "s07_food_ranking_decision.jsonl")
-    if not storage.exists(ranked_path):
-        raise HTTPException(404, "Job reported success but the ranked candidates are missing")
     current = latest(_food_review_log(run_dir))
     report = _read_json_if_present(storage.join(run_dir, "ranking_report.json"), {})
     objectives = (report.get("facts") or {}).get("objectives_used")
-    peptides = [_food_peptide(c, current.get(c["id"]), objectives) for c in (_nan_to_none(json.loads(line)) for line in storage.read_text(ranked_path).splitlines() if line.strip())]
     clusters = _read_json_if_present(storage.join(run_dir, "protein_clusters.json"), {})
+    peptides = [_food_peptide(c, current.get(c["id"]), objectives, clusters.get("clusters")) for c in _food_ranked_candidates(run_dir)]
     sources: dict[str, int] = {}
     for assigned in (clusters.get("clusters") or {}).values():
         sources[assigned["source"]] = sources.get(assigned["source"], 0) + 1
@@ -1333,12 +1349,122 @@ def _food_run_summary(run_dir: str, n_shortlisted: int | None = None) -> dict:
     return ranking_summary(_read_json_if_present(storage.join(run_dir, "ranking_report.json"), {}), audit, n_shortlisted)
 
 
-def _finished_food_run(job_id: str) -> tuple[str, str]:
-    """(job name, run directory) of a food run that succeeded; 404 when the run is unknown or not finished."""
+def _food_run_dir(job_id: str) -> tuple[str, str]:
+    """(job name, run directory) of a food run, finished or not."""
     name = job_name(job_id)
     run_id = _run_id_from_job_id(name)
     artifacts = _local_artifacts() if DEV_MODE and name.startswith(LOCAL_JOB_PREFIX) else required("VERTEX_ARTIFACTS_DIR")
-    run_dir = storage.join(artifacts, "runs", run_id)
+    return name, storage.join(artifacts, "runs", run_id)
+
+
+def _food_run_proteins(job_id: str) -> list:
+    """The proteins a food run used, read from the run's saved proteins.fasta; 404 when the run or its proteins are not there."""
+    _, run_dir = _food_run_dir(job_id)
+    path = storage.join(run_dir, "proteins.fasta")
+    if not storage.exists(path):
+        raise HTTPException(404, "The proteins of this run are not available")
+    with tempfile.TemporaryDirectory() as tmp:
+        fasta = Path(tmp) / "proteins.fasta"
+        fasta.write_text(storage.read_text(path), encoding="utf-8")
+        substrates, _ = read_protein_fasta(fasta)
+    if not substrates:
+        raise HTTPException(404, "The proteins of this run are not available")
+    return substrates
+
+
+class FoodIngredientRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    protein_id: str = Field(min_length=1, description="The protein of the run to make the peptide from: one of the peptide's parents (GET /api/v1/jobs/food/{job_id}/proteins).")
+    available_mass_mg: float | None = Field(default=None, ge=0, description="Mass of that protein available, in mg. Optional: without it the maximum yield is null and only the yield fraction is given.")
+    proteases: list[Literal["pepsin", "trypsin", "chymotrypsin"]] | None = Field(default=None, min_length=1, description="Digestion settings, as for the digestion route; the run's default pathways when omitted. Not together with pathways.")
+    pathways: list[str] | None = Field(default=None, min_length=1)
+    max_missed_cleavages: int | None = Field(default=None, ge=0, le=4)
+
+    @model_validator(mode="after")
+    def _one_choice(self):
+        if self.pathways is not None and self.proteases is not None:
+            raise ValueError("send either pathways or proteases, not both")
+        return self
+
+
+class FoodIngredientAssessment(BaseModel):
+    status: Literal["ASSUMPTION"] = Field(default="ASSUMPTION", description="Theoretical figures: a prediction until a pilot batch verifies them, never a measurement.")
+    peptide_id: str
+    sequence: str
+    protein_id: str
+    available_mass_mg: float | None
+    max_yield_mg: float | None = Field(description="Copies in the protein x peptide mass / protein mass x available mass, assuming complete release; null without an available mass.")
+    yield_fraction: float = Field(description="The share of the protein mass that can become the peptide.")
+    production_route: dict = Field(description="The best release route of the settings (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).")
+    release_verdict: str = Field(description="intact, needs_missed_cleavages, destroyed_in_later_stage or not_released.")
+    internal_cleavage_sites: list[dict] = Field(description="Every cut inside the peptide by the end of the route: position in the peptide, residue and the enzymes.")
+    length: int
+    monoisotopic_mass: float
+    net_charge_ph7_4: float
+    aromatic_fraction: float
+    cysteine_count: int
+    mz_plus1: float
+    mz_plus2: float
+
+
+@app.post("/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/ingredient-assessment", response_model=FoodIngredientAssessment)
+def post_food_ingredient_assessment(job_id: str, peptide_id: str, request: FoodIngredientRequest):
+    """Module D for one ranked peptide of a finished run, made from one protein of the run: the theoretical yield, the best enzymatic production route and the molecular properties. Every yield figure
+    is an assumption until a pilot verifies it. A designed peptide has no enzymatic route (it is in no food protein as written): 422. 404 for an unknown run or peptide; 422 when the protein is not
+    one of the run's or does not contain the peptide, or for settings the digestion engine refuses."""
+    from dataclasses import asdict
+
+    from food.d_production.stage import assess_ingredient  # imported here: it needs Biopython, and the API starts without it
+
+    _, run_dir = _finished_food_run(job_id)
+    candidate = next((c for c in _food_ranked_candidates(run_dir) if c["id"] == peptide_id), None)
+    if candidate is None:
+        raise HTTPException(404, f"{peptide_id} is not among the ranked peptides of this run")
+    if candidate["origin_type"] == "SYNTHETIC_DESIGN":
+        raise HTTPException(422, "A designed peptide is not made by digesting a food protein, so it has no enzymatic production route to assess")
+    protein = next((s for s in _food_run_proteins(job_id) if s.substrate_id == request.protein_id), None)
+    if protein is None:
+        raise HTTPException(422, f"{request.protein_id} is not a protein of this run")
+    try:
+        settings = with_options(DIGESTION_DEFAULT_SETTINGS, request.proteases, request.pathways, request.max_missed_cleavages)
+        a = assess_ingredient(candidate["sequence"], protein.sequence, request.available_mass_mg, settings)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return FoodIngredientAssessment(
+        peptide_id=peptide_id, sequence=candidate["sequence"], protein_id=protein.substrate_id, available_mass_mg=a.available_mass, max_yield_mg=a.max_yield, yield_fraction=a.yield_fraction,
+        production_route=asdict(a.production_route), release_verdict=a.release_verdict, internal_cleavage_sites=[asdict(c) for c in a.internal_cleavage_sites], length=a.length,
+        monoisotopic_mass=a.monoisotopic_mass, net_charge_ph7_4=a.net_charge_ph7_4, aromatic_fraction=a.aromatic_fraction, cysteine_count=a.cysteine_count, mz_plus1=a.mz_plus1, mz_plus2=a.mz_plus2)
+
+
+class FoodRunProtein(BaseModel):
+    protein_id: str
+    accession: str
+    length: int
+    food_source: str | None = None
+    allergen_source: bool | None = Field(default=None, description="True or false when the library or the upload says so, null when not established.")
+    cluster: str | None = Field(default=None, description="The protein's cluster in this run, once the worker has assigned them.")
+    protein_family: str | None = None
+
+
+class FoodRunProteinsResponse(BaseModel):
+    job_id: str
+    proteins: list[FoodRunProtein] = Field(default_factory=list, description="The proteins the run used, in the order of its FASTA.")
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/proteins", response_model=FoodRunProteinsResponse)
+def get_food_run_proteins(job_id: str):
+    """The proteins a food run used, from its saved proteins.fasta, with their food source, allergen-source flag and cluster where the run has recorded them. Available as soon as the run is accepted."""
+    name, run_dir = _food_run_dir(job_id)
+    facts, clusters = load_protein_facts(run_dir), (_read_json_if_present(storage.join(run_dir, "protein_clusters.json"), {}).get("clusters") or {})
+    return FoodRunProteinsResponse(job_id=name, proteins=[
+        FoodRunProtein(protein_id=s.substrate_id, accession=s.accession, length=len(s.sequence), food_source=(facts.get(s.substrate_id) or {}).get("food_source") or s.food_source or None,
+                       allergen_source=(facts.get(s.substrate_id) or {}).get("allergen_source"), cluster=(clusters.get(s.substrate_id) or {}).get("cluster"),
+                       protein_family=(clusters.get(s.substrate_id) or {}).get("protein_family")) for s in _food_run_proteins(job_id)])
+
+
+def _finished_food_run(job_id: str) -> tuple[str, str]:
+    """(job name, run directory) of a food run that succeeded; 404 when the run is unknown or not finished."""
+    name, run_dir = _food_run_dir(job_id)
     status_path = storage.join(run_dir, "results.json")
     if not storage.exists(status_path):
         raise HTTPException(404, "Job results not found")
@@ -1351,7 +1477,8 @@ def _food_ranked_candidates(run_dir: str) -> list[dict]:
     ranked_path = storage.join(run_dir, "candidates", "s07_food_ranking_decision.jsonl")
     if not storage.exists(ranked_path):
         raise HTTPException(404, "Job reported success but the ranked candidates are missing")
-    return [_nan_to_none(json.loads(line)) for line in storage.read_text(ranked_path).splitlines() if line.strip()]
+    candidates = [_nan_to_none(json.loads(line)) for line in storage.read_text(ranked_path).splitlines() if line.strip()]
+    return restore_candidate_entities(restore_parent_facts(candidates, load_protein_facts(run_dir)), run_dir)  # saved once per run, not on each candidate
 
 
 def _food_controls(run_dir: str) -> list[dict]:
@@ -1445,6 +1572,38 @@ def put_food_review(job_id: str, peptide_id: str, request: ReviewRequest):
     storage.ensure_dir(storage.join(run_dir, "review"))
     storage.append_text(storage.join(run_dir, "review", "decisions.jsonl"), record.model_dump_json() + "\n")
     return FoodReviewSavedResponse(record=record, gate=gate_summary(_food_shortlisted_ids(candidates), _food_reviews(run_dir)))
+
+
+class FoodAssayResultSaved(BaseModel):
+    record: AssayResult = Field(description="The stored result, with its id and the time the server recorded it.")
+
+
+class FoodAssayResultsResponse(BaseModel):
+    job_id: str
+    peptide_id: str | None = Field(default=None, description="The peptide the list is limited to; null for every peptide of the run.")
+    assay_results: list[AssayResult] = Field(default_factory=list, description="Grouped by peptide, in the order saved within each.")
+
+
+@app.post("/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/assay-results", response_model=FoodAssayResultSaved, status_code=201)
+def post_food_assay_result(job_id: str, peptide_id: str, request: AssayResultInput):
+    """Record one assay result for a ranked peptide of a finished run. It is stored under the peptide's id in the run's `assays.json`, as an observation of its own: it never changes the peptide's
+    rank, predictions or evidence class, and the candidate files are not touched. `is_test_data` must be given. 404 when the run is unknown or unfinished, or the peptide is not ranked in it; 409 when the file kept changing while saving."""
+    _, run_dir = _finished_food_run(job_id)
+    try:
+        return FoodAssayResultSaved(record=add_assay_result(run_dir, peptide_id, request))
+    except FileNotFoundError:
+        raise HTTPException(404, "Job reported success but the ranked candidates are missing")
+    except UnknownPeptide:
+        raise HTTPException(404, f"{peptide_id} is not among the ranked peptides of this run")
+    except ConcurrentUpdate as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/assay-results", response_model=FoodAssayResultsResponse)
+def get_food_assay_results(job_id: str, peptide_id: str | None = None):
+    """The assay results stored for the run, grouped by peptide, or for one peptide when `peptide_id` is given; empty before any is saved."""
+    name, run_dir = _finished_food_run(job_id)
+    return FoodAssayResultsResponse(job_id=name, peptide_id=peptide_id, assay_results=assay_results(run_dir, peptide_id))
 
 
 def _stage_of(results: dict | None, worker_status: str | None) -> str:

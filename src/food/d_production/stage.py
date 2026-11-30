@@ -141,3 +141,43 @@ def molecular_properties(sequence: str) -> MolecularProperties:
         sequence=sequence, length=len(sequence), monoisotopic_mass=mass, net_charge_ph7_4=analysis.charge_at_pH(PH), gravy=analysis.gravy(),
         aromatic_count=aromatic, aromatic_fraction=aromatic / len(sequence), cysteine_count=sequence.count("C"),
         mz_plus1=mass + PROTON_MASS, mz_plus2=(mass + 2 * PROTON_MASS) / 2)
+
+
+# 4. One peptide from one protein: yield, production route and molecular properties together
+
+_VERDICT_ORDER = (INTACT, NEEDS_MISSED_CLEAVAGES, DESTROYED_LATER, NOT_RELEASED)  # best first
+
+
+@dataclass(frozen=True)
+class IngredientAssessment:
+    available_mass: float | None  # None when not given
+    max_yield: float | None  # in the unit of available_mass; None without a mass
+    yield_fraction: float  # max_yield / available_mass: the share of the protein mass that can become the peptide
+    production_route: ReleaseRoute  # the best route of the digestion settings, see assess_ingredient
+    release_verdict: str
+    internal_cleavage_sites: tuple[InternalCut, ...]  # every cut inside the peptide by the end of that route
+    length: int
+    monoisotopic_mass: float
+    net_charge_ph7_4: float
+    aromatic_fraction: float
+    cysteine_count: int
+    mz_plus1: float
+    mz_plus2: float
+
+
+def assess_ingredient(peptide_sequence: str, protein_sequence: str, available_mass: float | None, digestion_settings: Settings) -> IngredientAssessment:
+    """The theoretical yield, the best production route and the molecular properties of one peptide made from one protein.
+
+    The best route is the one with the best verdict (intact, then needs missed cleavages, then destroyed later, then not released); among equals the fewest missed cleavages,
+    then the fewest internal cuts, then the first in the order of the settings' pathways and of the places in the protein. Raises ValueError when the protein does not contain
+    the peptide, for a negative mass or a residue other than the 20 standard amino acids. Without an available mass the maximum yield is None and the yield fraction is still given.
+    """
+    max_yield = None if available_mass is None else theoretical_yield(protein_sequence, peptide_sequence, available_mass)
+    protein = Substrate(substrate_id="protein", accession="protein", precursor_start=1, precursor_end=len(protein_sequence), sequence=protein_sequence)
+    routes = release_routes(peptide_sequence, protein, digestion_settings)
+    best = min(enumerate(routes), key=lambda item: (_VERDICT_ORDER.index(item[1].verdict), item[1].missed_cleavages_required, len(item[1].internal_cuts_final), item[0]))[1]
+    props = molecular_properties(peptide_sequence)
+    return IngredientAssessment(
+        available_mass=available_mass, max_yield=max_yield, yield_fraction=theoretical_yield(protein_sequence, peptide_sequence, 1.0), production_route=best, release_verdict=best.verdict,
+        internal_cleavage_sites=best.internal_cuts_final, length=props.length, monoisotopic_mass=props.monoisotopic_mass, net_charge_ph7_4=props.net_charge_ph7_4,
+        aromatic_fraction=props.aromatic_fraction, cysteine_count=props.cysteine_count, mz_plus1=props.mz_plus1, mz_plus2=props.mz_plus2)

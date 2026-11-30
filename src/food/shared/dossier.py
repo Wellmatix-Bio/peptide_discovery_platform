@@ -262,7 +262,7 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
     models = preds.get("models") or {}
     both = {**screening, **ranking}
     length = len(candidate["sequence"])
-    provenance = {"parents": candidate.get("parents") or [], "parent_clusters": candidate.get("parent_clusters") or [],
+    provenance = {"parents": candidate.get("parents") or [], "parents_are_template": candidate["origin_type"] == "SYNTHETIC_DESIGN", "parent_clusters": candidate.get("parent_clusters") or [],
                   "any_parent_allergen_source": candidate.get("any_parent_allergen_source"), "generation_method": candidate.get("generation_method") or None}
     if generation:
         provenance["design"] = _pick(generation, ["template_sequence", "template_peptide_id", "template_origin_type", "edits", "n_edits", "edit_kinds", "guide_peptide",
@@ -449,7 +449,7 @@ th,td{{border:1px solid #dce4ee;padding:6px 9px;text-align:left;vertical-align:t
 <h2>Why it ranks here</h2><p>{e(d.summary)}</p>
 <h2>Properties</h2>{_table(list(d.properties.items()))}
 <h2>Digestion</h2>{_table([("Status", d.digestion.get("statement")), ("Product type", d.digestion.get("digestion_product_type")), ("Meaning", d.digestion.get("product_type_meaning"))])}
-<h2>Where it comes from</h2><table><tr><th>Protein</th><th>Food source</th><th>Allergen source</th><th>Protein N-terminus</th><th>Protein C-terminus</th><th>Position</th><th>Pathway</th><th>Enzymes</th><th>pH</th><th>Product type</th></tr>{parents}</table>
+<h2>Where it comes from{" (template parents)" if prov.get("parents_are_template") else ""}</h2>{"<p>This peptide was designed: it does not occur in these proteins as written. They are the proteins of the template fragment it was edited from.</p>" if prov.get("parents_are_template") else ""}<table><tr><th>Protein</th><th>Food source</th><th>Allergen source</th><th>Protein N-terminus</th><th>Protein C-terminus</th><th>Position</th><th>Pathway</th><th>Enzymes</th><th>pH</th><th>Product type</th></tr>{parents}</table>
 {_table([("Parent clusters", ", ".join(prov.get("parent_clusters", []))), ("Any parent an allergen source", prov.get("any_parent_allergen_source")), ("Generation method", prov.get("generation_method"))])}
 {("<h3>Design</h3>" + _table(list(prov["design"].items()))) if prov.get("design") else ""}
 <h2>Evidence</h2><p class="small">{e(ev.get("gate", {}).get("rule", ""))} Gate passed: {e(str(ev.get("gate", {}).get("passed")))}. {e(str(ev.get("designed_peptide_rule") or ""))}</p>

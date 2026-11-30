@@ -21,14 +21,16 @@ class ParentOrigin(BaseModel):
 
     protein_id: str = Field(min_length=1)  # the library record, e.g. "P02754:17-178"
     accession: str = ""
-    protein_version: str | None = None  # UniProt entry version, when known
-    protein_checksum: str | None = None  # of the parent sequence, so the lineage survives a registry change
-    food_source: str = ""
+    #: The six protein facts below are held here while the run is in memory but are not saved with the candidate: they are saved once per protein in the run's `proteins.json`
+    #: and put back on load (food/shared/io.py), so a peptide with many parents does not repeat them.
+    protein_version: str | None = Field(default=None, exclude=True)  # UniProt entry version, when known
+    protein_checksum: str | None = Field(default=None, exclude=True)  # of the parent sequence, so the lineage survives a registry change
+    food_source: str = Field(default="", exclude=True)
     #: True / False when the library says so, None when it has not been assessed. None is not False.
-    allergen_source: bool | None = None
+    allergen_source: bool | None = Field(default=None, exclude=True)
     #: The two ends of the parent protein chain, from the library FASTA (a TERMINUS_MEANING code); None when the input did not say. Not the peptide's own ends (`n_term`, `c_term`).
-    protein_n_terminus: str | None = None
-    protein_c_terminus: str | None = None
+    protein_n_terminus: str | None = Field(default=None, exclude=True)
+    protein_c_terminus: str | None = Field(default=None, exclude=True)
 
     start_in_product: int | None = Field(default=None, ge=1)
     end_in_product: int | None = Field(default=None, ge=1)

@@ -105,8 +105,11 @@ def test_every_ranked_peptide_passes_the_provenance_check(run):
 def test_each_stage_wrote_its_candidates(run):
     _, run_dir = run
     names = ["s03_food_digestion", "s04_food_generation", "s05_food_screening", "s06_food_gut_stability", "s07_food_ranking_decision"]
-    for n in names:
+    for n in ("s05_food_screening", "s07_food_ranking_decision"):
         assert (run_dir / "candidates" / f"{n}.jsonl").exists(), n
+    assert (run_dir / "proteins.json").exists()  # the protein facts, saved once instead of on each parent
+    for n in ("s03_food_digestion", "s04_food_generation", "s06_food_gut_stability"):  # quick to recompute: no snapshot
+        assert not (run_dir / "candidates" / f"{n}.jsonl").exists(), n
     assert (run_dir / "audit_log.jsonl").exists()
     audited = [json.loads(line).get("stage") for line in (run_dir / "audit_log.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     assert set(names) <= set(audited)
@@ -137,7 +140,7 @@ def test_the_ranked_peptides_carry_their_digestion_detail_alignment_and_mass_and
     out, run_dir = run
     back = load_food_candidates_jsonl(str(run_dir / "candidates" / "s07_food_ranking_decision.jsonl"))  # what was saved, not what the stage holds in memory
     assert back and any(c.origin_type == "DIGESTION_DERIVED" for c in back)
-    designed = [c for c in load_food_candidates_jsonl(str(run_dir / "candidates" / "s04_food_generation.jsonl")) if c.origin_type == "SYNTHETIC_DESIGN"]
+    designed = [c for c in load_food_candidates_jsonl(str(run_dir / "candidates" / "s05_food_screening.jsonl")) if c.origin_type == "SYNTHETIC_DESIGN"]
     assert designed and all(c.mono_mass == round(masses.mono_mass(c.sequence), 5) and c.avg_mass == masses.avg_mass(c.sequence) and "free N- and C-termini" in c.chemistry_notes for c in designed)
     for c in back:
         screening = c.predictions["screening"]

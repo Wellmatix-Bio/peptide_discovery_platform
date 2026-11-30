@@ -99,6 +99,47 @@ def read_text(path: str | Path, *, encoding: str = "utf-8") -> str:
     return Path(path).read_text(encoding=encoding)
 
 
+def read_text_versioned(path: str | Path, *, encoding: str = "utf-8") -> tuple[str, str]:
+    """(text, version). The version changes whenever the file is rewritten: the GCS generation, or the modification time and size of a local file."""
+    if is_gcs_path(path):
+        bucket_name, blob_path = _split_gcs_uri(str(path))
+        blob = _gcs_client().bucket(bucket_name).get_blob(blob_path)
+        if blob is None:
+            raise FileNotFoundError(str(path))
+        return blob.download_as_text(encoding=encoding, if_generation_match=blob.generation), str(blob.generation)  # the text is of exactly that generation
+    p = Path(path)
+    stat = p.stat()
+    return p.read_text(encoding=encoding), f"{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def write_text_if_version(path: str | Path, data: str, version: str | None, *, encoding: str = "utf-8") -> bool:
+    """Writes `data` only if the file still has `version` (from read_text_versioned), or does not exist yet when `version` is None; False, and nothing written, when someone else got there first.
+    A local check of an existing file is not atomic: it is for DEV_MODE."""
+    if is_gcs_path(path):
+        from google.api_core.exceptions import PreconditionFailed
+
+        bucket_name, blob_path = _split_gcs_uri(str(path))
+        try:
+            _gcs_client().bucket(bucket_name).blob(blob_path).upload_from_string(data.encode(encoding), if_generation_match=0 if version is None else int(version))  # generation 0: must not exist
+        except PreconditionFailed:
+            return False
+        return True
+    p = Path(path)
+    if version is None:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(p, "x", encoding=encoding) as f:  # fails if the file appeared meanwhile
+                f.write(data)
+        except FileExistsError:
+            return False
+        return True
+    stat = p.stat()
+    if f"{stat.st_mtime_ns}:{stat.st_size}" != version:
+        return False
+    p.write_text(data, encoding=encoding)
+    return True
+
+
 def exists(path: str | Path) -> bool:
     if is_gcs_path(path):
         bucket_name, blob_path = _split_gcs_uri(str(path))

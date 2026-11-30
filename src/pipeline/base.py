@@ -197,6 +197,9 @@ class CandidateStage(Stage):
     #: Candidate fields this stage adds.
     produces: set[str] = set()
 
+    #: Write the stage's survivors to `candidates/<stage>.jsonl`. A stage whose output is quick to recompute from its inputs may turn it off.
+    snapshot: bool = True
+
     @abstractmethod
     def run(
         self,
@@ -256,7 +259,8 @@ class CandidateStage(Stage):
         number = re.match(r"s(\d+)_", self.name)
         if number and int(number.group(1)) >= FIRST_COUNTED_STAGE:
             ctx.rejections.add(result.n_removed, result.rejection_reasons)
-        ctx.boundary.write(self.name, survivors, run_id=ctx.run_id)
+        if self.snapshot:
+            ctx.boundary.write(self.name, survivors, run_id=ctx.run_id)
         # self.release_models()
 
         logger.info(

@@ -30,6 +30,7 @@ def parent_origin(o: dict, protein) -> ParentOrigin:
 
 class FoodDigestion(CandidateStage):
     name = "s03_food_digestion"
+    snapshot = False  # recomputed from the proteins and the digestion settings
     requires: set[str] = set()
     produces = {"origin_type", "parents"}
 

@@ -19,6 +19,9 @@ from google.api_core.exceptions import NotFound
 from backend.worker.worker import CompletedRunExists, completed_run_reason
 from common import storage
 from food.pipeline.run_config import FoodRunConfig
+from food.b_digestion.proteases import list_proteases
+from food.shared.entities import FoodRun, ProteinFamily
+from food.shared.run_store import write_protein_families, write_proteases, write_run
 
 log = logging.getLogger("worker_food")
 
@@ -80,6 +83,11 @@ def write_provenance_check(candidates, proteins, run_dir: str) -> list[dict]:
     return issues
 
 
+def run_record(config: FoodRunConfig, status: str, *, n_final: int | None = None, error: str | None = None) -> FoodRun:
+    return FoodRun(run_id=config.run_id, seed=config.seed, fasta_path=config.fasta_path, source_records_path=config.source_records_path, model_store=config.model_store,
+                   food_source=config.food_source, allergen_source=config.allergen_source, status=status, n_final=n_final, error=error)
+
+
 def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) -> list:
     config = load_job_config(config_path, wait_seconds)
     run_dir = storage.join(config.artifacts_dir, "runs", config.run_id)
@@ -88,6 +96,7 @@ def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) 
         raise CompletedRunExists(f"Refusing to run: {existing}. Use a different run_id, or pass --overwrite to replace it.")
 
     storage.ensure_dir(run_dir)
+    write_run(run_dir, run_record(config, "running"))
     status_path = storage.join(run_dir, "results.json")
     storage.write_text(status_path, json.dumps({"run_id": config.run_id, "status": "running", "progress": 0.0, "stage": "initializing"}))
     try:
@@ -97,8 +106,8 @@ def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) 
 
         proteins, issues, notes = load_run_proteins(config)
         storage.write_text(storage.join(run_dir, "protein_qc.json"), json.dumps([asdict(i) for i in issues]))
-        storage.write_text(storage.join(run_dir, "protein_clusters.json"), json.dumps({
-            "notes": notes, "clusters": {p.substrate_id: {"cluster": p.cluster, "source": p.cluster_source} for p in proteins}}))
+        write_protein_families(run_dir, [ProteinFamily(protein_id=p.substrate_id, cluster=p.cluster, source=p.cluster_source, protein_family=p.protein_family) for p in proteins], notes)
+        write_proteases(run_dir, list_proteases())
         if not proteins:
             raise ValueError("no usable protein records in the submitted FASTA: " + "; ".join(f"{i.substrate_id}: {i.message}" for i in issues))
         random.seed(config.seed)
@@ -112,10 +121,12 @@ def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) 
         if issues:  # a peptide whose lineage cannot be reproduced must not reach a report
             raise RuntimeError(f"provenance check failed for {len({i['peptide_id'] for i in issues})} peptide(s); first: {issues[0]['check']}: {issues[0]['detail']}")
         storage.write_text(status_path, json.dumps({"run_id": config.run_id, "status": "success", "n_final": len(candidates), "progress": 1.0, "stage": "finished"}))
+        write_run(run_dir, run_record(config, "success", n_final=len(candidates)))
         return candidates
     except Exception as exc:
         try:
             storage.write_text(status_path, json.dumps({"run_id": config.run_id, "status": "failed", "error": str(exc)}))
+            write_run(run_dir, run_record(config, "failed", error=str(exc)))
         except Exception:  # keep the original error if reporting the failure also fails
             logging.exception("Could not persist job failure status")
         raise

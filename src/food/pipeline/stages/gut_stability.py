@@ -17,6 +17,7 @@ from schemas.run_config import StageConfig
 
 class FoodGutStability(CandidateStage):
     name = "s06_food_gut_stability"
+    snapshot = False  # recomputed from the sequence by the cleavage rules, no model
     requires = {"screening"}
     produces = {"cleavage"}
 

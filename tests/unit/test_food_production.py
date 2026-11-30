@@ -86,3 +86,47 @@ def test_aromatic_and_cysteine_content_and_bad_input():
     for bad in ("", "AXA"):
         with pytest.raises(ValueError):
             molecular_properties(bad)
+
+
+def test_assess_ingredient_gives_the_yield_the_best_route_and_the_properties_together():
+    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.d_production.stage import assess_ingredient
+
+    seq = "AAKGGRCCDDKEE"
+    a = assess_ingredient("GGR", seq, 10.0, DEFAULT_SETTINGS)
+    p = molecular_properties("GGR")
+    assert a.available_mass == 10.0 and a.max_yield == pytest.approx(theoretical_yield(seq, "GGR", 10.0))
+    assert a.yield_fraction == pytest.approx(avg_mass("GGR") / avg_mass(seq)) and a.max_yield == pytest.approx(a.yield_fraction * 10.0)
+    assert a.release_verdict == INTACT and a.production_route.releases_intact and a.production_route.pathway == "trypsin_only"  # the first intact pathway of the settings
+    assert a.internal_cleavage_sites == ()
+    assert (a.length, a.cysteine_count, a.aromatic_fraction) == (3, 0, 0.0)
+    assert (a.monoisotopic_mass, a.net_charge_ph7_4, a.mz_plus1, a.mz_plus2) == (p.monoisotopic_mass, p.net_charge_ph7_4, p.mz_plus1, p.mz_plus2)
+
+
+def test_assess_ingredient_prefers_an_intact_route_then_fewer_missed_cleavages_and_reports_the_internal_cuts():
+    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.d_production.stage import assess_ingredient
+
+    a = assess_ingredient("AAKGGR", "AAKGGRCCDDKEE", 1.0, DEFAULT_SETTINGS)  # the K inside is cut by trypsin: it survives only if that cut is missed
+    assert a.release_verdict == NEEDS_MISSED_CLEAVAGES and a.production_route.missed_cleavages_required == 1
+    assert [(c.position_in_peptide, c.residue) for c in a.internal_cleavage_sites] == [(3, "K")]
+    n = assess_ingredient("AAKG", "AAKGGRCCDDKEE", 1.0, DEFAULT_SETTINGS)  # no pathway cuts both ends
+    assert n.release_verdict == NOT_RELEASED
+
+
+def test_assess_ingredient_refuses_what_the_protein_does_not_contain_and_bad_input():
+    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.d_production.stage import assess_ingredient
+
+    for args in (("WWW", "AAKGGR", 1.0), ("GGR", "AAKGGR", -1.0), ("GGX", "AAKGGX", 1.0)):
+        with pytest.raises(ValueError):
+            assess_ingredient(*args, DEFAULT_SETTINGS)
+
+
+def test_assess_ingredient_without_an_available_mass_gives_the_fraction_and_no_maximum_yield():
+    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.d_production.stage import assess_ingredient
+
+    a = assess_ingredient("GGR", "AAKGGRCCDDKEE", None, DEFAULT_SETTINGS)
+    assert a.available_mass is None and a.max_yield is None and a.yield_fraction == pytest.approx(avg_mass("GGR") / avg_mass("AAKGGRCCDDKEE"))
+    assert a.release_verdict == INTACT and a.length == 3

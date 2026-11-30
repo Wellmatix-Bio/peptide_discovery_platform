@@ -12,9 +12,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from food.a_proteins.fasta import Substrate  # noqa: E402
 from food.b_digestion.masses import avg_mass  # noqa: E402
-from food.d_production.properties import PROTON_MASS, molecular_properties  # noqa: E402
-from food.d_production.routes import INTACT, NEEDS_MISSED_CLEAVAGES, NOT_RELEASED, release_routes  # noqa: E402
-from food.d_production.yields import theoretical_yield  # noqa: E402
+from food.d_production.stage import (  # noqa: E402
+    INTACT, NEEDS_MISSED_CLEAVAGES, NOT_RELEASED, PROTON_MASS, molecular_properties, release_routes, theoretical_yield)
 
 
 def protein(seq: str) -> Substrate:

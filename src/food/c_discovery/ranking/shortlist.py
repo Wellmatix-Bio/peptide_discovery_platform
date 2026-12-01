@@ -27,7 +27,8 @@ def unfavourable_calls(c: dict) -> list[str]:
 
 def shortlist_decisions(final: list[dict]) -> list[dict]:
     """Walk the ranking in rank order and say, for every ranked peptide, whether it is on the shortlist and why not if it is not. A peptide is skipped when:
-    1. its evidence is not an exact, contains or contained-in relationship to an evidence peptide with a positive or mixed effect (SHORTLIST_EVIDENCE);
+    1. its evidence is not an exact, contains or contained-in relationship to an evidence peptide with a positive or mixed effect (SHORTLIST_EVIDENCE); a digested peptide is also
+       eligible with sequence similarity alone when the nearest evidence peptide's effect is positive (SHORTLIST_EVIDENCE_DIGESTED);
     2. a model itself calls it unfavourable (cytotoxic, aggregation-prone, insoluble or hard to synthesise);
     3. a higher-ranked peptide of the same parent protein family is already on the list;
     4. SHORTLIST_MAX_SYNTHETIC designed peptides are already on the list;
@@ -37,7 +38,9 @@ def shortlist_decisions(final: list[dict]) -> list[dict]:
         fam, syn = first_parent_cluster(c), c["origin_type"] == "SYNTHETIC_DESIGN"
         kind = c.get("evidence_type") or "NO_EVIDENCE"
         bad = unfavourable_calls(c)
-        if kind not in settings.SHORTLIST_EVIDENCE or c.get("evidence_direction") not in ("positive", "mixed"):
+        effect = c.get("evidence_direction")
+        eligible = effect in ("positive", "mixed") if kind in settings.SHORTLIST_EVIDENCE else not syn and kind in settings.SHORTLIST_EVIDENCE_DIGESTED and effect == "positive"
+        if not eligible:
             decision, reason = False, f"not eligible: its evidence is {EVIDENCE_WORDS.get(kind, kind)}"
         elif bad:
             decision, reason = False, f"left off: a model calls it unfavourable ({', '.join(bad)})"

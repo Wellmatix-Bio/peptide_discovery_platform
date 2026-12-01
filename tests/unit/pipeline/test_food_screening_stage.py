@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
@@ -20,6 +21,7 @@ from schemas.run_config import StageConfig  # noqa: E402
 FIX = Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1"
 with open(FIX / "screening_stage_a_sample.csv", encoding="utf-8") as f:
     SAMPLE = list(csv.DictReader(f))
+USABLE = [r for r in SAMPLE if not r["exclusion"] and len(r["sequence"]) >= settings.MIN_LENGTH]  # the Phase 1 sample predates the length-5 minimum
 
 
 def candidate(row: dict, allergen: bool | None = None) -> FoodCandidate:
@@ -56,7 +58,7 @@ def run_stage(rows, models=(("allergenicity", "safety", Fake()),), **kw):
 
 
 def test_stage_a_fields_match_phase_1_for_the_sample():
-    rows = [r for r in SAMPLE if not r["exclusion"]]
+    rows = USABLE
     stage, out = run_stage(rows)
     assert 0 < len(out) < len(rows)  # near-duplicates are dropped before the models, as in Phase 1
     assert stage._rejection_reasons == {"not_in_model_shortlist": len(rows) - len(out)}
@@ -79,8 +81,8 @@ def test_a_peptide_that_breaks_a_hard_rule_is_removed_with_the_rule_as_the_reaso
 
 
 def test_only_the_best_few_reach_the_slow_models_and_the_rest_are_counted(monkeypatch):
-    monkeypatch.setattr(settings, "MODEL_TOP", 5)
-    rows = [r for r in SAMPLE if not r["exclusion"]]
+    monkeypatch.setattr(settings, "MODEL_POOL", {"DIGESTION_DERIVED": 3, "SYNTHETIC_DESIGN": 2})
+    rows = USABLE
     stage, out = run_stage(rows)
     assert len(out) <= 5
     assert stage._rejection_reasons["not_in_model_shortlist"] == len(rows) - len(out)
@@ -94,7 +96,7 @@ def test_a_model_that_cannot_run_is_reported_not_run_and_scores_nothing():
 
     stage = FoodScreening()
     stage.build_models = lambda ctx: Screening([("allergenicity", "safety", Fake()), ("cytotoxicity", "safety", None)]).build_models(ctx)
-    rows = [r for r in SAMPLE if not r["exclusion"]][:5]
+    rows = USABLE[:5]
     out = stage.run([candidate(r) for r in rows], StageConfig(), SimpleNamespace())
     assert stage.model_status["allergenicity"]["status"] == "ready"
     assert stage.model_status["cytotoxicity"]["status"] == "error"
@@ -102,7 +104,7 @@ def test_a_model_that_cannot_run_is_reported_not_run_and_scores_nothing():
 
 
 def test_a_peptide_a_model_skips_has_no_score_from_it():
-    rows = [r for r in SAMPLE if not r["exclusion"]][:4]
+    rows = USABLE[:4]
     skipped = rows[0]["sequence"]
     _, out = run_stage(rows, models=(("allergenicity", "safety", Fake(skip=[skipped])),))
     by_seq = {c.sequence: c.predictions["models"] for c in out}
@@ -147,3 +149,24 @@ def test_a_designed_peptide_that_equals_an_evidence_peptide_is_an_exact_sequence
                         predictions={"generation": {"template_sequence": row["sequence"], "edits": "A1>S", "guide_peptide": "LKPT", "sim_to_guide": 0.8}})
     (out,) = Screening([("allergenicity", "safety", Fake())]).run([gen], StageConfig(), SimpleNamespace())
     assert out.predictions["screening"]["evidence_type"] == "EXACT_SEQUENCE" and out.predictions["screening"]["evidence_applies_to"] == "CANDIDATE"
+
+SEQS = ["ACDEFGHIK", "LMNPQRSTV", "WYACDLMNP", "QRSTVWYAC", "GHIKLMFWY", "PQRSDEFGH", "TVWYKLMAC", "NPQEDFGHW"]
+
+
+def pool(designed, evidence, quotas):
+    from food.c_discovery.ranking.ranking import split_pool
+    X = np.array([[e, 0.5, 0.5] for e in evidence])
+    return split_pool(SEQS, np.array(designed), X, quotas)
+
+
+def test_each_origin_takes_its_own_quota_ordered_on_its_own():
+    designed = [False, False, False, False, True, True, True, True]
+    out = pool(designed, [0.9, 0.2, 0.8, 0.1, 0.5, 0.95, 0.4, 0.3], {"DIGESTION_DERIVED": 2, "SYNTHETIC_DESIGN": 1})
+    assert sorted(out) == [0, 2, 5]  # the two best digested and the best designed, whatever the other origin scores
+
+
+def test_slots_an_origin_cannot_fill_go_to_the_other_origin():
+    only_digested = pool([False] * 8, [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1], {"DIGESTION_DERIVED": 3, "SYNTHETIC_DESIGN": 2})
+    assert sorted(only_digested) == [0, 1, 2, 3, 4]
+    one_designed = pool([False] * 7 + [True], [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1], {"DIGESTION_DERIVED": 2, "SYNTHETIC_DESIGN": 3})
+    assert sorted(one_designed) == [0, 1, 2, 3, 7]

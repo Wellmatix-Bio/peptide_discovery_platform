@@ -61,7 +61,7 @@ def ranking_rules() -> dict:
     """The settings the ranking ran under, saved with the report so the reports can state them."""
     from food.c_discovery import settings
 
-    return {"min_length": settings.MIN_LENGTH, "max_length": settings.MAX_LENGTH, "model_stage_pool": settings.MODEL_TOP, "final_count": settings.FINAL_COUNT,
+    return {"min_length": settings.MIN_LENGTH, "max_length": settings.MAX_LENGTH, "model_stage_pool": settings.MODEL_TOP, "model_stage_pool_by_origin": dict(settings.MODEL_POOL), "final_count": settings.FINAL_COUNT,
             "max_per_cluster": settings.MAX_PER_CLUSTER, "max_per_parent_family": settings.MAX_PER_PARENT_CLUSTER, "min_exact_evidence": settings.MIN_EXACT_EVIDENCE,
             "tie_break": list(settings.TIEBREAK), "shortlist_size": settings.SHORTLIST_SIZE}
 

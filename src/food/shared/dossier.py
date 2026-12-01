@@ -408,7 +408,7 @@ def _routes_html(routes: list[dict]) -> str:
     e = html.escape
     rows = "".join("<tr>" + "".join("<td>" + e(str(v)) + "</td>" for v in (r["pathway"], _stage_text(r["stages"]), _cut_text(r["n_side_cut"]), _cut_text(r["c_side_cut"]),
                                                                            _inside_text(r["cuts_inside_after_the_pathway"]), r["product_type"])) + "</tr>" for r in routes)
-    return "<table><tr><th>Route</th><th>Stages</th><th>Cut before it</th><th>Cut after it</th><th>Cuts inside</th><th>Product</th></tr>" + rows + "</table>" if routes else "<p>Not recorded.</p>"
+    return "<table><tr><th>Route</th><th>Stages</th><th>Enzyme cutting at its start</th><th>Enzyme cutting at its end</th><th>Cuts inside</th><th>Product</th></tr>" + rows + "</table>" if routes else "<p>Not recorded.</p>"
 
 
 def _alignment_html(ev: dict) -> str:
@@ -590,5 +590,5 @@ def ranking_summary(report: dict, audit: list[dict], n_shortlisted: int | None =
                                   "the shortfall is reported and the list is not padded."},
         "caps": {"max_per_sequence_cluster": rules.get("max_per_cluster"), "max_per_parent_family": rules.get("max_per_parent_family"), "dropped_for_the_caps": gate.get("dropped_for_diversity"),
                  "rule": CAP_RULE},
-        "final_count_requested": rules.get("final_count"), "model_stage_pool_size": rules.get("model_stage_pool"),
+        "final_count_requested": rules.get("final_count"), "model_stage_pool_size": rules.get("model_stage_pool"), "model_stage_pool_by_origin": rules.get("model_stage_pool_by_origin"),
     }

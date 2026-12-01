@@ -162,11 +162,11 @@ def test_the_biology_shortlist_rule_changed_on_purpose_so_it_no_longer_equals_ph
     got = shortlist.make_shortlist(rows)
     by_id = {r["peptide_id"]: r for r in rows}
     assert 0 < len(got) <= settings.SHORTLIST_SIZE == 10
-    assert [g["rank"] for g in got] == sorted(g["rank"] for g in got) and [g["shortlist_position"] for g in got] == list(range(1, len(got) + 1))
+    assert [int(g["rank"]) for g in got] == sorted(int(g["rank"]) for g in got) and [g["shortlist_position"] for g in got] == list(range(1, len(got) + 1))
     assert len({g["parent_family"] for g in got}) == len(got) and sum(g["origin_type"] == "SYNTHETIC_DESIGN" for g in got) <= settings.SHORTLIST_MAX_SYNTHETIC
     for g in got:
         r = by_id[g["peptide_id"]]
-        assert r["evidence_type"] in settings.SHORTLIST_EVIDENCE and r["evidence_direction"] in ("positive", "mixed") and not shortlist.unfavourable_calls(r)
+        assert (r["evidence_type"] in settings.SHORTLIST_EVIDENCE and r["evidence_direction"] in ("positive", "mixed") or r["origin_type"] != "SYNTHETIC_DESIGN" and r["evidence_type"] in settings.SHORTLIST_EVIDENCE_DIGESTED and r["evidence_direction"] == "positive") and not shortlist.unfavourable_calls(r)
     reasons = {d["peptide_id"]: d for d in shortlist.shortlist_decisions(rows)}  # a peptide the rule left off has a stated reason
     assert all(d["reason"] for d in reasons.values()) and {g["peptide_id"] for g in got} == {i for i, d in reasons.items() if d["shortlisted"]}
 

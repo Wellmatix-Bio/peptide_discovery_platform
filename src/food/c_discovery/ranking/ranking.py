@@ -51,6 +51,23 @@ def diverse_shortlist(seqs: list[str], order: np.ndarray, n: int) -> list[int]:
     return kept
 
 
+def split_pool(seqs: list[str], designed: np.ndarray, X: np.ndarray, quotas: dict[str, int]) -> list[int]:
+    """Indices of the model-stage pool. Each origin is ordered on its own (fewest dominators on the cheap objectives, ties by evidence, near-duplicates dropped) and takes its quota;
+    slots an origin cannot fill go to the other origin's next best."""
+    total = sum(quotas.values())
+    ranked: dict[str, list[int]] = {}
+    for name, mask in ("DIGESTION_DERIVED", ~designed), ("SYNTHETIC_DESIGN", designed):
+        idx = np.where(mask)[0]
+        ranked[name] = []
+        if len(idx):
+            order = np.lexsort((-X[idx, 0], dominator_counts(X[idx])))
+            ranked[name] = [int(idx[j]) for j in diverse_shortlist([seqs[i] for i in idx], order, total)]
+    chosen = [i for name, got in ranked.items() for i in got[:quotas[name]]]
+    for name, got in ranked.items():
+        chosen += got[quotas[name]:][:total - len(chosen)]
+    return chosen
+
+
 def cluster(seqs: list[str]) -> np.ndarray:
     """Average-linkage clusters on 1 - 3-mer Jaccard; cluster ids start at 1."""
     if len(seqs) < 2:

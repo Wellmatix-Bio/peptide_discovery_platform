@@ -33,9 +33,20 @@ def test_an_exact_contains_or_contained_in_relationship_makes_a_peptide_eligible
     assert by_id([peptide(1, kind=kind)])["P1"]["shortlisted"]
 
 
-@pytest.mark.parametrize("kind", ["SEQUENCE_SIMILARITY", "NO_EVIDENCE"])
-def test_similarity_only_and_no_evidence_are_not_eligible_and_the_reason_says_why(kind):
-    d = by_id([peptide(1, kind=kind)])["P1"]
+def test_no_evidence_is_not_eligible_and_the_reason_says_why():
+    d = by_id([peptide(1, kind="NO_EVIDENCE")])["P1"]
+    assert not d["shortlisted"] and d["reason"].startswith("not eligible")
+
+
+def test_a_digested_peptide_is_eligible_with_similarity_only_when_the_nearest_effect_is_positive():
+    assert by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="positive")])["P1"]["shortlisted"]
+    for effect in ("mixed", "negative"):
+        d = by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect=effect)])["P1"]
+        assert not d["shortlisted"] and d["reason"] == "not eligible: its evidence is sequence similarity only"
+
+
+def test_a_designed_peptide_is_not_eligible_with_similarity_only():
+    d = by_id([peptide(1, origin="SYNTHETIC_DESIGN", kind="SEQUENCE_SIMILARITY", effect="positive")])["P1"]
     assert not d["shortlisted"] and d["reason"].startswith("not eligible")
 
 

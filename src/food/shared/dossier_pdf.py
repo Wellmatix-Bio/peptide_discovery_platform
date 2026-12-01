@@ -414,7 +414,7 @@ def digestion_blocks(d: FoodDossier) -> list:
              "; ".join(f"after residue {x['position_in_peptide']} ({x['p1_residue']} | {x['p1_prime_residue']}, {enzyme_labels(x['cleaved_by'])})" for x in r["cuts_inside_after_the_pathway"]) or "none",
              "Final" if r["product_type"] == "FINAL_PRODUCT" else "Intermediate"] for r in routes[:MAX_ROUTE_ROWS]]
     note = "A designed peptide has no digestion of its own: this is its template fragment." if designed else ""
-    out = [("title", title), ("table", ["Protein, residues and digestion route", "Cut before it", "Cut after it", "Cuts still inside it", "Product"], rows, [0.34, 0.15, 0.15, 0.22, 0.14]), ("small", note)]
+    out = [("title", title), ("table", ["Protein, residues and digestion route", "Enzyme cutting at its start", "Enzyme cutting at its end", "Cuts still inside it", "Product"], rows, [0.34, 0.15, 0.15, 0.22, 0.14]), ("small", note)]
     if len(routes) > MAX_ROUTE_ROWS:
         out.append(("small", f"{len(routes) - MAX_ROUTE_ROWS} more route(s) are in the JSON dossier."))
     return out
@@ -473,10 +473,11 @@ def plain_ranking(dossiers: list[FoodDossier]) -> dict:
     hard, gate, caps, pareto, objs = s.get("hard_rules") or {}, s.get("evidence_gate") or {}, s.get("caps") or {}, s.get("pareto") or {}, s.get("objectives") or {}
     length = (f"shorter than {hard['min_length']} or longer than {hard['max_length']} amino acids" if hard.get("min_length") else "outside the allowed length")
     removed = "; ".join(f"{n:,} {why}" for why, n in (hard.get("removed") or {}).items()) or "none"
+    by_origin = (": " + " and ".join(f"{n:,} {'designed' if k == 'SYNTHETIC_DESIGN' else 'digested'}" for k, n in s["model_stage_pool_by_origin"].items()) + ", each origin ordered on its own") if s.get("model_stage_pool_by_origin") else ""
     left = [("title", "From the pool to the ranked list"), ("table", ["Step", "In", "Out", "Removed, and why"], rows, [0.4, 0.1, 0.1, 0.4]) if rows else ("small", "Not recorded for this run."),
             ("title", "Hard exclusions"),
             ("text", f"Before any model runs, a peptide is removed if it has a residue other than the 20 standard amino acids or is {length}. Removed in this run: {removed}. "
-                     f"After that, the best {fmt(s.get('model_stage_pool_size') or s.get('pool_sent_to_the_models'))} of the pool on three cheap objectives (near-duplicates dropped) go to the models."),
+                     f"After that, the best {fmt(s.get('model_stage_pool_size') or s.get('pool_sent_to_the_models'))} of the pool on three cheap objectives (near-duplicates dropped) go to the models{by_origin}."),
             ("title", "Evidence gate"),
             ("text", f"{gate.get('rule', '')} In this run: {fmt(gate.get('exact_evidence_requested'))} asked for, {fmt(gate.get('exact_evidence_in_final'))} with an exact sequence match in the ranked list, "
                      f"shortfall {fmt(gate.get('shortfall'))}; {len(gate.get('dropped_for_the_gate') or [])} peptide(s) were dropped and replaced to meet the gate.")]

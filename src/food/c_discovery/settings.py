@@ -10,7 +10,7 @@ EVIDENCE_DB = Path(__file__).resolve().parent / "evidence" / "data" / "labeled_p
 GUT_ENZYMES = {"pepsin": "pepsin_ph1.3", "trypsin": "trypsin", "chymotrypsin": "chymotrypsin_low"}  # chymotrypsin_low: finds 97% of observed cuts, the narrow rule 62%
 
 # Hard exclusion rules.
-MIN_LENGTH = 4  # shortest reference GLP-1 peptide in BIOPEP
+MIN_LENGTH = 5  # the aggregation model needs 5 residues (lag-4 descriptors), so every pooled peptide gets every model objective
 MAX_LENGTH = 40
 STANDARD_AA = set("ACDEFGHIKLMNPQRSTVWY")
 
@@ -31,7 +31,8 @@ HYDROPHOBIC_FRACTION_LIMIT = 0.6
 LONG_PEPTIDE = 25
 
 # Funnel and ranking.
-MODEL_TOP = 400  # peptides sent to the slow model stage
+MODEL_POOL = {"DIGESTION_DERIVED": 300, "SYNTHETIC_DESIGN": 100}  # peptides sent to the slow model stage per origin, each origin ordered on its own; a proposed 75:25 start, not derived from data
+MODEL_TOP = sum(MODEL_POOL.values())  # peptides sent to the slow model stage in all
 SHORTLIST_SIMILARITY = 0.6  # 3-mer Jaccard above which a shortlist candidate is a near-duplicate
 CLUSTER_DISTANCE = 0.6  # 1 - 3-mer Jaccard; closer peptides share a cluster
 FINAL_COUNT = 25  # 20-30 prioritised peptides
@@ -54,8 +55,9 @@ MAX_PER_PARENT_CLUSTER = 3  # protein-family diversity
 SHORTLIST_SIZE = 10  # the most peptides on the biology shortlist (spec: 5 to 10); Phase 1 used 8
 SHORTLIST_MAX_SYNTHETIC = 4
 #: A peptide is eligible for the shortlist when it equals, contains or is a fragment of an evidence peptide whose reported effect is positive or mixed. There is no cap on how many
-#: eligible peptides lack an exact match. Sequence-similarity-only and no-evidence peptides are not eligible. (Decided 2026-11-25.)
+#: eligible peptides lack an exact match. No-evidence peptides are not eligible, and sequence-similarity-only peptides are eligible only through SHORTLIST_EVIDENCE_DIGESTED. (Decided 2026-11-25.)
 SHORTLIST_EVIDENCE = ("EXACT_SEQUENCE", "CONTAINS_REFERENCE", "CONTAINED_IN_REFERENCE")
+SHORTLIST_EVIDENCE_DIGESTED = ("SEQUENCE_SIMILARITY",)  # also eligible for a digested peptide, only when the nearest evidence peptide's effect is positive (mixed does not count)
 N_CONTROLS = 3  # positive and negative reference controls each
 
 

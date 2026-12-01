@@ -208,6 +208,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/formulation-assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Formulation Assessment
+         * @description Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration
+         *     and solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input
+         *     stops only the calculations that need it, and a value F refuses marks only its own section. Biological evidence is not used. 404 for an unknown run or peptide.
+         */
+        post: operations["post_food_formulation_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__formulation_assessment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/ingredient-assessment": {
         parameters: {
             query?: never;
@@ -1597,6 +1619,41 @@ export interface components {
              */
             summary: string;
         };
+        /** FoodFormulationAssessment */
+        FoodFormulationAssessment: {
+            /**
+             * Assessment
+             * @description One entry per calculation (loading, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`) or INVALID_INPUT (with `error`), and the `status` map of all of them.
+             */
+            assessment: {
+                [key: string]: unknown;
+            };
+            /** Peptide Id */
+            peptide_id: string;
+        };
+        /** FoodFormulationRequest */
+        FoodFormulationRequest: {
+            /** C Terminus */
+            c_terminus?: ("FREE" | "AMIDATED" | "METHYL_ESTER") | null;
+            /** Composition */
+            composition?: string | null;
+            /**
+             * Dose Mg
+             * @description The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).
+             */
+            dose_mg?: number | null;
+            experimental_measurements?: components["schemas"]["FormulationMeasurement"] | null;
+            formulation_parameters?: components["schemas"]["FormulationParameters"];
+            /** Material Type */
+            material_type?: ("purified_peptide" | "hydrolysate") | null;
+            /**
+             * N Terminus
+             * @description Free when omitted; the assessment says so.
+             */
+            n_terminus?: ("FREE" | "ACETYLATED" | "FORMYLATED" | "PYROGLUTAMATE") | null;
+            /** Purity */
+            purity?: number | null;
+        };
         /** FoodIngredientAssessment */
         FoodIngredientAssessment: {
             /** Aromatic Fraction */
@@ -1992,6 +2049,64 @@ export interface components {
              * @description The proteins the run used, in the order of its FASTA.
              */
             proteins?: components["schemas"]["FoodRunProtein"][];
+        };
+        /** FormulationBeverage */
+        FormulationBeverage: {
+            /** Volume Ml */
+            volume_ml?: number | null;
+        };
+        /** FormulationCapsule */
+        FormulationCapsule: {
+            /** Bulk Density Mg Ml */
+            bulk_density_mg_ml?: number | null;
+            /** Capsule Volume Ml */
+            capsule_volume_ml?: number | null;
+            /** Loading Pct */
+            loading_pct?: number | null;
+        };
+        /** FormulationMeasurement */
+        FormulationMeasurement: {
+            /** Ph */
+            ph?: number | null;
+            /**
+             * Solubility Mg Per Ml
+             * @description A measured solubility; it is used only at exactly the formulation's pH and temperature.
+             */
+            solubility_mg_per_ml?: number | null;
+            /** Temperature C */
+            temperature_c?: number | null;
+        };
+        /** FormulationParameters */
+        FormulationParameters: {
+            beverage?: components["schemas"]["FormulationBeverage"] | null;
+            capsule?: components["schemas"]["FormulationCapsule"] | null;
+            /**
+             * Ph
+             * @description pH of the formulation: used for the charge state and the solubility check.
+             */
+            ph?: number | null;
+            powder?: components["schemas"]["FormulationPowder"] | null;
+            tablet?: components["schemas"]["FormulationTablet"] | null;
+            /** Temperature C */
+            temperature_c?: number | null;
+        };
+        /** FormulationPowder */
+        FormulationPowder: {
+            /** Filler Mg */
+            filler_mg?: number | null;
+            /** Flavoring Mg */
+            flavoring_mg?: number | null;
+            /** Reconstitution Volume Ml */
+            reconstitution_volume_ml?: number | null;
+            /** Sweetener Mg */
+            sweetener_mg?: number | null;
+        };
+        /** FormulationTablet */
+        FormulationTablet: {
+            /** Max Loading Pct */
+            max_loading_pct?: number | null;
+            /** Total Mass Mg */
+            total_mass_mg?: number | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4033,6 +4148,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FoodAssayResultSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_food_formulation_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__formulation_assessment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                peptide_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoodFormulationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodFormulationAssessment"];
                 };
             };
             /** @description Validation Error */

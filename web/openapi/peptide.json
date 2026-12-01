@@ -2356,6 +2356,129 @@
         "title": "FoodDossier",
         "type": "object"
       },
+      "FoodFormulationAssessment": {
+        "properties": {
+          "assessment": {
+            "additionalProperties": true,
+            "description": "One entry per calculation (loading, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`) or INVALID_INPUT (with `error`), and the `status` map of all of them.",
+            "title": "Assessment",
+            "type": "object"
+          },
+          "peptide_id": {
+            "title": "Peptide Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "peptide_id",
+          "assessment"
+        ],
+        "title": "FoodFormulationAssessment",
+        "type": "object"
+      },
+      "FoodFormulationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "c_terminus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "FREE",
+                  "AMIDATED",
+                  "METHYL_ESTER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "C Terminus"
+          },
+          "composition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Composition"
+          },
+          "dose_mg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).",
+            "title": "Dose Mg"
+          },
+          "experimental_measurements": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulationMeasurement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "formulation_parameters": {
+            "$ref": "#/components/schemas/FormulationParameters"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "purified_peptide",
+                  "hydrolysate"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "n_terminus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "FREE",
+                  "ACETYLATED",
+                  "FORMYLATED",
+                  "PYROGLUTAMATE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free when omitted; the assessment says so.",
+            "title": "N Terminus"
+          },
+          "purity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purity"
+          }
+        },
+        "title": "FoodFormulationRequest",
+        "type": "object"
+      },
       "FoodIngredientAssessment": {
         "properties": {
           "aromatic_fraction": {
@@ -3113,6 +3236,255 @@
           "job_id"
         ],
         "title": "FoodRunProteinsResponse",
+        "type": "object"
+      },
+      "FormulationBeverage": {
+        "additionalProperties": false,
+        "properties": {
+          "volume_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Ml"
+          }
+        },
+        "title": "FormulationBeverage",
+        "type": "object"
+      },
+      "FormulationCapsule": {
+        "additionalProperties": false,
+        "properties": {
+          "bulk_density_mg_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bulk Density Mg Ml"
+          },
+          "capsule_volume_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capsule Volume Ml"
+          },
+          "loading_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loading Pct"
+          }
+        },
+        "title": "FormulationCapsule",
+        "type": "object"
+      },
+      "FormulationMeasurement": {
+        "additionalProperties": false,
+        "properties": {
+          "ph": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ph"
+          },
+          "solubility_mg_per_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A measured solubility; it is used only at exactly the formulation's pH and temperature.",
+            "title": "Solubility Mg Per Ml"
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature C"
+          }
+        },
+        "title": "FormulationMeasurement",
+        "type": "object"
+      },
+      "FormulationParameters": {
+        "additionalProperties": false,
+        "properties": {
+          "beverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulationBeverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capsule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulationCapsule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ph": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "pH of the formulation: used for the charge state and the solubility check.",
+            "title": "Ph"
+          },
+          "powder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulationPowder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tablet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulationTablet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature C"
+          }
+        },
+        "title": "FormulationParameters",
+        "type": "object"
+      },
+      "FormulationPowder": {
+        "additionalProperties": false,
+        "properties": {
+          "filler_mg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filler Mg"
+          },
+          "flavoring_mg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flavoring Mg"
+          },
+          "reconstitution_volume_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconstitution Volume Ml"
+          },
+          "sweetener_mg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sweetener Mg"
+          }
+        },
+        "title": "FormulationPowder",
+        "type": "object"
+      },
+      "FormulationTablet": {
+        "additionalProperties": false,
+        "properties": {
+          "max_loading_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Loading Pct"
+          },
+          "total_mass_mg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Mass Mg"
+          }
+        },
+        "title": "FormulationTablet",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -6715,6 +7087,65 @@
           }
         },
         "summary": "Post Food Assay Result"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/formulation-assessment": {
+      "post": {
+        "description": "Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration\nand solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input\nstops only the calculations that need it, and a value F refuses marks only its own section. Biological evidence is not used. 404 for an unknown run or peptide.",
+        "operationId": "post_food_formulation_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__formulation_assessment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "peptide_id",
+            "required": true,
+            "schema": {
+              "title": "Peptide Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FoodFormulationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodFormulationAssessment"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Food Formulation Assessment"
       }
     },
     "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/ingredient-assessment": {

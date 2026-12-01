@@ -635,3 +635,59 @@ def test_the_ingredient_assessment_refuses_what_has_no_enzymatic_route(with_a_pr
     assert client.post(f"{base}/{digested['id']}/ingredient-assessment", json={"protein_id": "PY:1-12"}).status_code == 422  # does not contain the peptide
     for bad in ({}, {"protein_id": pid, "available_mass_mg": -1}, {"protein_id": pid, "pathways": ["pepsin_only"], "proteases": ["pepsin"]}, {"protein_id": pid, "extra": 1}):
         assert client.post(f"{base}/{digested['id']}/ingredient-assessment", json=bad).status_code == 422
+
+
+FORMULATION = {"material_type": "purified_peptide", "dose_mg": 1000, "formulation_parameters": {
+    "ph": 4, "temperature_c": 25, "tablet": {"total_mass_mg": 500, "max_loading_pct": 40}, "capsule": {"capsule_volume_ml": 0.5, "bulk_density_mg_ml": 800, "loading_pct": 50},
+    "powder": {"filler_mg": 3000, "flavoring_mg": 1000, "sweetener_mg": 1000, "reconstitution_volume_ml": 250}, "beverage": {"volume_ml": 200}},
+    "experimental_measurements": {"solubility_mg_per_ml": 10, "ph": 4, "temperature_c": 25}}
+
+
+def formulation_url(job_id, pid):
+    return f"/api/v1/jobs/food/{job_id}/candidates/{pid}/formulation-assessment"
+
+
+def test_the_formulation_assessment_runs_every_calculation_the_inputs_allow(finished):
+    client, run_dir, job_id = finished
+    ranked = [json.loads(line) for line in (run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    r = client.post(formulation_url(job_id, ranked[0]["id"]), json=FORMULATION)
+    assert r.status_code == 200 and r.json()["peptide_id"] == ranked[0]["id"]
+    a = r.json()["assessment"]
+    assert set(a["status"].values()) == {"OK"} and a["ingredient"]["sequence"] == ranked[0]["sequence"]
+    assert a["loading"]["feasibility"] == "EXCEEDS_MAXIMUM" and a["loading"]["loading_pct"] == 200 and a["tablet"]["tablet_count"] == 5 and a["capsule"]["capsule_count"] == 5
+    assert a["powder"]["total_mass"] == 6000 and a["beverage"]["concentration_pct_wv"] == pytest.approx(0.5) and a["beverage"]["solubility"]["feasibility"] == "Within measured limit"
+    assert a["charge"]["charge_state"] in ("POSITIVE", "NEGATIVE", "NEUTRAL") and set(a["charge"]["charge_at_report_phs"]) == {"4", "7", "10"}  # JSON keys are text
+    assert isinstance(a["isoelectric_point"]["value"], (int, float, str)) and a["oxidation"]["status"] == "OK" and a["deamidation"]["status"] == "OK"
+
+
+def test_with_no_inputs_only_the_sequence_based_calculations_run(finished):
+    client, run_dir, job_id = finished
+    pid = json.loads((run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines()[0])["id"]
+    a = client.post(formulation_url(job_id, pid), json={}).json()["assessment"]
+    assert {k: v for k, v in a["status"].items() if v != "OK"} == {k: "MISSING_INPUT" for k in ("loading", "tablet", "capsule", "powder", "beverage", "powder_solubility", "charge")}
+    assert a["charge"]["missing"] == ["ph"] and a["loading"]["missing"][0] == "material_type"
+    assert a["isoelectric_point"]["status"] == a["oxidation"]["status"] == a["deamidation"]["status"] == "OK" and a["ingredient"]["termini_assumed_free"] == ["n_terminus", "c_terminus"]
+
+
+def test_the_stored_solubility_prediction_answers_when_no_measurement_matches(finished):
+    client, run_dir, job_id = finished
+    ranked = [json.loads(line) for line in (run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    c = next(c for c in ranked if (c["predictions"].get("models") or {}).get("solubility"))
+    label = c["predictions"]["models"]["solubility"]["label"]
+    body = {**FORMULATION, "experimental_measurements": {"solubility_mg_per_ml": 10, "ph": 7, "temperature_c": 25}}  # a different pH: it does not count
+    beverage = client.post(formulation_url(job_id, c["id"]), json=body).json()["assessment"]["beverage"]["solubility"]
+    assert beverage["feasibility"] == ("Qualitatively favorable" if label == "predicted_soluble" else "Potential solubility limitation") and beverage["evidence_type"] == "PREDICTED"
+
+
+def test_the_formulation_assessment_refuses_an_unknown_peptide_an_unfinished_run_and_bad_fields(finished):
+    client, run_dir, job_id = finished
+    ranked = [json.loads(line) for line in (run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert client.post(formulation_url(job_id, "PEP-NOPE"), json={}).status_code == 404
+    for bad in ({"material_type": "powder"}, {"n_terminus": "BIOTIN"}, {"unknown": 1}, {"formulation_parameters": {"tablet": {"mass": 1}}}):
+        assert client.post(formulation_url(job_id, ranked[0]["id"]), json=bad).status_code == 422
+    designed = next(c for c in ranked if c["origin_type"] == "SYNTHETIC_DESIGN")
+    assert client.post(formulation_url(job_id, designed["id"]), json={}).status_code == 200  # sequence-based calculations apply to a designed peptide too
+    bad_number = client.post(formulation_url(job_id, ranked[0]["id"]), json={"material_type": "hydrolysate", "dose_mg": -5, "formulation_parameters": {"tablet": {"total_mass_mg": 500, "max_loading_pct": 40}}})
+    assert bad_number.status_code == 200 and bad_number.json()["assessment"]["loading"]["status"] == "INVALID_INPUT" and bad_number.json()["assessment"]["status"]["isoelectric_point"] == "OK"  # a bad value marks only its section
+    (run_dir / "results.json").write_text(json.dumps({"status": "running"}))
+    assert client.post(formulation_url(job_id, ranked[0]["id"]), json={}).status_code == 404

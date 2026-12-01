@@ -1436,6 +1436,83 @@ def post_food_ingredient_assessment(job_id: str, peptide_id: str, request: FoodI
         monoisotopic_mass=a.monoisotopic_mass, net_charge_ph7_4=a.net_charge_ph7_4, aromatic_fraction=a.aromatic_fraction, cysteine_count=a.cysteine_count, mz_plus1=a.mz_plus1, mz_plus2=a.mz_plus2)
 
 
+class _FormulationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FormulationTablet(_FormulationInput):
+    total_mass_mg: float | None = None
+    max_loading_pct: float | None = None
+
+
+class FormulationCapsule(_FormulationInput):
+    capsule_volume_ml: float | None = None
+    bulk_density_mg_ml: float | None = None
+    loading_pct: float | None = None
+
+
+class FormulationPowder(_FormulationInput):
+    filler_mg: float | None = None
+    flavoring_mg: float | None = None
+    sweetener_mg: float | None = None
+    reconstitution_volume_ml: float | None = None
+
+
+class FormulationBeverage(_FormulationInput):
+    volume_ml: float | None = None
+
+
+class FormulationParameters(_FormulationInput):
+    ph: float | None = Field(default=None, description="pH of the formulation: used for the charge state and the solubility check.")
+    temperature_c: float | None = None
+    tablet: FormulationTablet | None = None
+    capsule: FormulationCapsule | None = None
+    powder: FormulationPowder | None = None
+    beverage: FormulationBeverage | None = None
+
+
+class FormulationMeasurement(_FormulationInput):
+    solubility_mg_per_ml: float | None = Field(default=None, description="A measured solubility; it is used only at exactly the formulation's pH and temperature.")
+    ph: float | None = None
+    temperature_c: float | None = None
+
+
+class FoodFormulationRequest(_FormulationInput):
+    material_type: Literal["purified_peptide", "hydrolysate"] | None = None
+    dose_mg: float | None = Field(default=None, description="The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).")
+    n_terminus: Literal["FREE", "ACETYLATED", "FORMYLATED", "PYROGLUTAMATE"] | None = Field(default=None, description="Free when omitted; the assessment says so.")
+    c_terminus: Literal["FREE", "AMIDATED", "METHYL_ESTER"] | None = None
+    purity: float | None = None
+    composition: str | None = None
+    formulation_parameters: FormulationParameters = Field(default_factory=FormulationParameters)
+    experimental_measurements: FormulationMeasurement | None = None
+
+
+class FoodFormulationAssessment(BaseModel):
+    peptide_id: str
+    assessment: dict = Field(description="One entry per calculation (loading, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`) or INVALID_INPUT (with `error`), and the `status` map of all of them.")
+
+
+@app.post("/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/formulation-assessment", response_model=FoodFormulationAssessment)
+def post_food_formulation_assessment(job_id: str, peptide_id: str, request: FoodFormulationRequest):
+    """Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration
+    and solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input
+    stops only the calculations that need it, and a value F refuses marks only its own section. Biological evidence is not used. 404 for an unknown run or peptide."""
+    from food.f_formulation.stage import assess_formulation  # imported here: it needs Biopython, and the API starts without it
+
+    _, run_dir = _finished_food_run(job_id)
+    candidate = next((c for c in _food_ranked_candidates(run_dir) if c["id"] == peptide_id), None)
+    if candidate is None:
+        raise HTTPException(404, f"{peptide_id} is not among the ranked peptides of this run")
+    predictions = candidate.get("predictions") or {}
+    ingredient = {"id": peptide_id, "sequence": candidate["sequence"], "material_type": request.material_type, "n_terminus": request.n_terminus, "c_terminus": request.c_terminus,
+                  "purity": request.purity, "composition": request.composition}
+    measurements = request.experimental_measurements.model_dump(exclude_none=True) if request.experimental_measurements else None
+    assessment = assess_formulation(ingredient, request.dose_mg, request.formulation_parameters.model_dump(exclude_none=True),
+                                    {**(predictions.get("models") or {}), "protease_susceptibility": predictions.get("cleavage") or {}}, measurements, None)
+    return FoodFormulationAssessment(peptide_id=peptide_id, assessment=assessment)
+
+
 class FoodRunProtein(BaseModel):
     protein_id: str
     accession: str

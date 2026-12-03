@@ -17,11 +17,15 @@ from food.f_formulation import stage as f  # noqa: E402
 def test_loading_of_200_in_500_is_40_percent_and_feasibility_follows_the_maximum():
     ok = f.ingredient_loading(f.PURIFIED_PEPTIDE, 200, 500, 50)
     assert (ok.loading_pct, ok.remaining_mass, ok.feasibility, ok.evidence_type) == (40, 300, f.FEASIBLE, f.CALCULATED)
-    assert f.ingredient_loading(f.HYDROLYSATE, 200, 500, 30).feasibility == f.EXCEEDS_MAXIMUM
+    # MARK: HYDROLYSATE
+    # assert f.ingredient_loading(f.HYDROLYSATE, 200, 500, 30).feasibility == f.EXCEEDS_MAXIMUM
+    assert f.ingredient_loading(f.PURIFIED_PEPTIDE, 200, 500, 30).feasibility == f.EXCEEDS_MAXIMUM
     with pytest.raises(ValueError):
         f.ingredient_loading("powder", 200, 500, 50)
     with pytest.raises(ValueError):
-        f.ingredient_loading(f.HYDROLYSATE, 0, 500, 50)
+        # MARK: HYDROLYSATE
+        # f.ingredient_loading(f.HYDROLYSATE, 0, 500, 50)
+        f.ingredient_loading(f.PURIFIED_PEPTIDE, 0, 500, 50)
 
 
 def test_tablet_count_splits_the_dose_equally_over_the_fewest_tablets():
@@ -151,26 +155,28 @@ def assess(**overrides):
 
 def test_assessment_with_every_input_runs_every_section():
     r = assess(screening_predictions={"solubility": {"label": "predicted_soluble"}, "bitterness": {"label": "predicted_bitter"}},
-               experimental_measurements={"solubility_mg_per_ml": 10, "ph": 4, "temperature_c": 25}, biological_evidence={"assay": "ok"})
+               experimental_measurements={"solubility_mg_per_ml": 10, "ph": 4, "temperature_c": 25}, experimental_assessments=[{"attribute": "shelf_life", "outcome": "ok", "qc": "Pass", "is_test_data": False}])
     assert set(r["status"].values()) == {"OK"}
     assert r["loading"]["feasibility"] == f.EXCEEDS_MAXIMUM and r["tablet"]["tablet_count"] == 5 and r["capsule"]["capsule_count"] == 5
     assert r["beverage"]["solubility"]["feasibility"] == f.WITHIN_MEASURED_LIMIT and r["beverage"]["concentration_pct_wv"] == pytest.approx(0.5)
     assert r["charge"]["charge_state"] == "POSITIVE" and r["isoelectric_point"]["value"] == pytest.approx(f.isoelectric_point("VLSRYPSY"))
-    assert r["screening"]["bitterness"] == {"label": "predicted_bitter"} and r["screening"]["aggregation"] == f.UNKNOWN and r["biological_evidence"] == {"assay": "ok"}
+    assert r["screening"]["bitterness"] == {"label": "predicted_bitter"} and r["screening"]["aggregation"] == f.UNKNOWN and r["experimental_assessments"] == [{"attribute": "shelf_life", "outcome": "ok", "qc": "Pass", "is_test_data": False}]
 
 
 def test_missing_optional_inputs_fall_back_to_the_prediction_or_unknown():
     r = assess(screening_predictions={"solubility": {"label": "predicted_insoluble"}})
     assert r["beverage"]["solubility"]["feasibility"] == f.POTENTIAL_LIMITATION and r["powder_solubility"]["feasibility"] == f.POTENTIAL_LIMITATION
     r = assess()
-    assert r["beverage"]["solubility"]["feasibility"] == f.UNKNOWN and r["experimental_measurements"] == f.UNKNOWN and r["biological_evidence"] == f.UNKNOWN
+    assert r["beverage"]["solubility"]["feasibility"] == f.UNKNOWN and r["experimental_measurements"] == f.UNKNOWN and r["experimental_assessments"] == f.UNKNOWN
     assert r["ingredient"]["termini_assumed_free"] == ["n_terminus", "c_terminus"]
 
 
 def test_a_missing_required_input_stops_only_the_calculations_that_need_it():
     params = {**FULL["params"]}
     del params["tablet"], params["ph"]
-    r = assess(formulation_parameters=params, ingredient_data={"material_type": f.HYDROLYSATE})
+    # MARK: HYDROLYSATE
+    # r = assess(formulation_parameters=params, ingredient_data={"material_type": f.HYDROLYSATE})
+    r = assess(formulation_parameters=params, ingredient_data={"material_type": f.PURIFIED_PEPTIDE})
     assert r["tablet"] == {"status": "MISSING_INPUT", "missing": ["tablet.total_mass_mg", "tablet.max_loading_pct"]}
     assert r["charge"]["missing"] == ["sequence", "ph"] and r["oxidation"]["status"] == "MISSING_INPUT" and r["beverage"]["missing"] == ["ph"]
     assert r["capsule"]["status"] == "OK" and r["powder"]["status"] == "OK"
@@ -181,3 +187,85 @@ def test_a_bad_value_marks_only_its_own_section_invalid():
     r = assess(ingredient_data={**FULL["ingredient"], "material_type": "powder", "n_terminus": "BIOTIN"})
     assert r["loading"]["status"] == "INVALID_INPUT" and r["tablet"]["status"] == "OK"
     assert r["charge"]["modification_check"] == f.UNSUPPORTED_MODIFICATION and r["charge"]["charge_state"] is None and r["isoelectric_point"]["value"] == f.UNSUPPORTED_MODIFICATION
+
+
+def test_delivery_is_ingredient_dose_times_purity_for_a_purified_peptide():
+    from food.f_formulation.stage import assess_formulation, peptide_delivery, purity_content_pct
+
+    d = peptide_delivery(1000.0, 4.0, "MEASURED")
+    assert (d.ingredient_dose_mg, d.target_peptide_dose_mg, d.ingredient_mg_per_mg_peptide, d.basis) == (1000.0, 40.0, 25.0, "MEASURED")
+    assert peptide_delivery(1000.0, 0.0, "ASSUMED").ingredient_mg_per_mg_peptide is None
+    with pytest.raises(ValueError):
+        peptide_delivery(1000.0, 120.0, "MEASURED")
+    with pytest.raises(ValueError):
+        purity_content_pct(80)  # a fraction, not a percent
+    # MARK: HYDROLYSATE
+    # h = assess_formulation({"material_type": "hydrolysate", "sequence": "GGR", "calculated_peptide_content": {"pct": 2.0, "basis": "ASSUMED"}}, 500.0, {})
+    # assert h["peptide_delivery"]["target_peptide_dose_mg"] == 10.0 and h["peptide_delivery"]["basis"] == "ASSUMED"
+    p = assess_formulation({"material_type": "purified_peptide", "sequence": "GGR", "purity": 0.8}, 200.0, {})["peptide_delivery"]
+    assert (p["ingredient_dose_mg"], p["target_peptide_dose_mg"], p["peptide_content_pct"], p["basis"]) == (200.0, pytest.approx(160.0), pytest.approx(80.0), "ENTERED")
+    assert assess_formulation({"material_type": "purified_peptide", "sequence": "GGR"}, 200.0, {})["peptide_delivery"]["missing"] == ["purity"]
+    assert assess_formulation({"material_type": "purified_peptide", "sequence": "GGR", "purity": 80}, 200.0, {})["peptide_delivery"]["status"] == "INVALID_INPUT"
+
+
+def test_sequence_based_results_say_what_they_describe():
+    from food.f_formulation.stage import assess_formulation
+
+    soluble = {"solubility": {"label": "predicted_soluble"}}
+    params = {"ph": 7, "temperature_c": 25, "beverage": {"volume_ml": 250}}
+    pure = assess_formulation({"material_type": "purified_peptide", "sequence": "GGR"}, 500.0, params, soluble)
+    # MARK: HYDROLYSATE
+    # mix = assess_formulation({"material_type": "hydrolysate", "sequence": "GGR"}, 500.0, params, soluble)
+    # assert all(pure[k]["applies_to"] == "ingredient" and mix[k]["applies_to"] == "target_peptide_only" for k in ("charge", "isoelectric_point", "oxidation", "deamidation"))
+    # assert pure["screening_applies_to"] == "ingredient" and mix["screening_applies_to"] == "target_peptide_only"
+    # assert pure["beverage"]["solubility"]["feasibility"] == "Qualitatively favorable" and mix["beverage"]["solubility"]["feasibility"] == "UNKNOWN"  # the model scores one peptide, not the mixture
+    assert all(pure[k]["applies_to"] == "ingredient" for k in ("charge", "isoelectric_point", "oxidation", "deamidation"))
+    assert pure["screening_applies_to"] == "ingredient" and pure["beverage"]["solubility"]["feasibility"] == "Qualitatively favorable"
+
+
+def test_the_comparison_matrix_reads_the_assessment_without_new_calculations():
+    from food.f_formulation.stage import assess_formulation
+
+    params = {"ph": 7, "temperature_c": 25, "tablet": {"total_mass_mg": 1000, "max_loading_pct": 50}, "capsule": {"capsule_volume_ml": 0.5, "bulk_density_mg_ml": 800, "loading_pct": 50},
+              "powder": {"filler_mg": 100, "flavoring_mg": 0, "sweetener_mg": 0, "reconstitution_volume_ml": 100}, "beverage": {"volume_ml": 250}}
+    screening = {"bitterness": {"label": "predicted_bitter"}, "solubility": {"label": "predicted_soluble"}}
+    m = assess_formulation({"material_type": "purified_peptide", "sequence": "GGRM", "purity": 1}, 400.0, params, screening, {"solubility_mg_per_ml": 5, "ph": 7, "temperature_c": 25})["comparison_matrix"]
+    rows = {r["attribute"]: r for r in m["rows"]}
+    assert m["columns"] == ["Tablet", "Capsule", "Powder", "Drink"] and [r["attribute"] for r in m["rows"]] == [
+        "Ingredient loading", "Solubility", "Bitterness", "Aggregation", "Oxidation", "Deamidation", "Thermal stability", "Excipient compatibility", "Shelf life",
+        "Moisture stability", "pH stability", "Processing compatibility"]
+    assert rows["Ingredient loading"]["cells"]["Tablet"] == "1 tablet per serving" and rows["Ingredient loading"]["evidence"]["Tablet"] == "Calculated"
+    assert rows["Solubility"]["cells"] == {"Tablet": "Dissolution test required", "Capsule": "Dissolution test required", "Powder": "Within measured limit", "Drink": "Within measured limit"}
+    assert rows["Solubility"]["evidence"] == {"Tablet": "Test required", "Capsule": "Test required", "Powder": "Measured", "Drink": "Measured"}
+    assert rows["Bitterness"]["cells"]["Tablet"] == "Potential limitation" and rows["Bitterness"]["evidence"]["Drink"] == "Predicted"
+    assert rows["Oxidation"]["cells"]["Drink"] == "Residue alerts" and rows["Oxidation"]["evidence"]["Drink"] == "Sequence screen"
+    assert all(rows[k]["cells"]["Tablet"] == "Unknown" and set(rows[k]["evidence"].values()) == {"Test required"} for k in ("Thermal stability", "Excipient compatibility", "Shelf life", "Moisture stability", "pH stability", "Processing compatibility", "Aggregation"))
+    # MARK: HYDROLYSATE
+    # h = assess_formulation({"material_type": "hydrolysate", "sequence": "GGRM"}, 400.0, params, screening)["comparison_matrix"]["rows"]
+    # h = {r["attribute"]: r for r in h}
+    # assert h["Bitterness"]["cells"]["Tablet"] == "Target peptide: Potential limitation" and h["Bitterness"]["evidence"]["Tablet"] == "Predicted (target peptide only)" and h["Solubility"]["evidence"]["Tablet"] == "Test required"
+
+
+def test_the_tablet_cell_is_the_tablet_count_not_the_loading_check():
+    from food.f_formulation.stage import assess_formulation
+
+    params = {"tablet": {"total_mass_mg": 500, "max_loading_pct": 60}}  # 300 mg per tablet at most: 600 mg needs 2
+    rows = {r["attribute"]: r for r in assess_formulation({"material_type": "purified_peptide", "sequence": "GGR"}, 600.0, params)["comparison_matrix"]["rows"]}
+    assert rows["Ingredient loading"]["cells"]["Tablet"] == "2 tablets per serving"
+
+
+def test_the_matrix_uses_deamidation_aggregation_and_only_usable_experimental_assessments():
+    from food.f_formulation.stage import assess_formulation
+
+    exp = lambda attribute, outcome, fmt=None, qc="Pass", test=False: {"attribute": attribute, "outcome": outcome, "qc": qc, "is_test_data": test, **({"format": fmt} if fmt else {})}  # noqa: E731
+    given = [exp("shelf_life", "Stable 6 months"), exp("shelf_life", "Stable 3 months", "Drink"), exp("ph_stability", "x", qc="Pending"), exp("moisture_stability", "y", test=True),
+             exp("thermal_stability", "z", qc="Fail")]
+    m = assess_formulation({"material_type": "purified_peptide", "sequence": "GNNG"}, 100.0, {}, {"aggregation": {"label": "predicted_aggregation_prone"}}, None,
+                           given)["comparison_matrix"]
+    rows = {r["attribute"]: r for r in m["rows"]}
+    assert rows["Shelf life"]["cells"] == {"Tablet": "Stable 6 months", "Capsule": "Stable 6 months", "Powder": "Stable 6 months", "Drink": "Stable 3 months"} and rows["Shelf life"]["evidence"] == {"Tablet": "Measured", "Capsule": "Measured", "Powder": "Measured", "Drink": "Measured"}
+    assert all(rows[k]["cells"]["Tablet"] == "Unknown" and set(rows[k]["evidence"].values()) == {"Test required"} for k in ("pH stability", "Moisture stability", "Thermal stability"))  # pending, test and failed are not used
+    assert rows["Shelf life"]["evidence"] == {"Tablet": "Measured", "Capsule": "Measured", "Powder": "Measured", "Drink": "Measured"}
+    only = assess_formulation({"material_type": "purified_peptide", "sequence": "GGR"}, 100.0, {}, None, None, [exp("shelf_life", "Stable", "Tablet")])["comparison_matrix"]["rows"]
+    assert {r["attribute"]: r for r in only}["Shelf life"]["evidence"] == {"Tablet": "Measured", "Capsule": "Test required", "Powder": "Test required", "Drink": "Test required"}  # a tablet result says nothing of a drink
+    assert rows["Deamidation"]["cells"]["Tablet"] == "Priority alerts" and rows["Aggregation"]["cells"]["Tablet"] == "Potential limitation" and rows["Aggregation"]["evidence"]["Tablet"] == "Predicted"

@@ -12,12 +12,12 @@ Contract for a plug-in class:
 Objectives: models with objective "safety" combine as the worst (minimum) score; "developability" models combine
 with the rule-based score the same way. Nothing is averaged, so one bad score is not hidden by good ones.
 """
+
 from __future__ import annotations
 
 import importlib
 import sys
 from pathlib import Path
-
 
 APPLICABILITY_ORDER = {"in_domain": 0, "limited": 1, "out_of_domain": 2}
 
@@ -29,13 +29,19 @@ class ContractError(ValueError):
 class ScreeningModel:
     def __init__(self, name: str, spec: dict):
         self.name, self.objective = name, spec["objective"]
-        self.description, self.source, self.notes = spec.get("description", ""), spec.get("source", ""), spec.get("notes", "")
+        self.description, self.source, self.notes = (
+            spec.get("description", ""),
+            spec.get("source", ""),
+            spec.get("notes", ""),
+        )
         self.status = "not_configured"
         self.detail = "stub: no class and weights given in the model config"
         self.impl = None
 
     def load(self, spec: dict) -> None:
-        cls, weights = (spec.get("class") or "").strip(), (spec.get("weights") or "").strip()
+        cls, weights = (spec.get("class") or "").strip(), (
+            spec.get("weights") or ""
+        ).strip()
         if not cls:
             return
         try:
@@ -50,7 +56,7 @@ class ScreeningModel:
             if not callable(getattr(impl, "predict", None)):
                 raise TypeError("class has no predict(seqs)")
             self.impl, self.status, self.detail = impl, "ready", f"{cls} with {weights}"
-        except Exception as exc:                          # a broken plug-in must not stop the pipeline
+        except Exception as exc:  # a broken plug-in must not stop the pipeline
             self.status, self.detail = "error", f"{type(exc).__name__}: {exc}"
 
     def load_with(self, factory) -> None:
@@ -67,9 +73,16 @@ class ScreeningModel:
         if self.status != "ready":
             return {}
         out = self.impl.predict(seqs)
-        bad = [s for s, r in out.items() if not (0.0 <= float(r["score"]) <= 1.0) or r.get("applicability") not in APPLICABILITY_ORDER]
+        bad = [
+            s
+            for s, r in out.items()
+            if not (0.0 <= float(r["score"]) <= 1.0)
+            or r.get("applicability") not in APPLICABILITY_ORDER
+        ]
         if bad:
-            raise ContractError(f"model '{self.name}' broke the contract for {len(bad)} peptides (score outside 0-1 or bad applicability)")
+            raise ContractError(
+                f"model '{self.name}' broke the contract for {len(bad)} peptides (score outside 0-1 or bad applicability)"
+            )
         return out
 
 
@@ -83,7 +96,9 @@ def load_models(config: dict) -> list[ScreeningModel]:
     return models
 
 
-def run_models(models: list[ScreeningModel], seqs: list[str], log=print) -> dict[str, dict[str, dict]]:
+def run_models(
+    models: list[ScreeningModel], seqs: list[str], log=print
+) -> dict[str, dict[str, dict]]:
     """{model name: {sequence: result}} for the models that are ready."""
     out = {}
     for m in models:
@@ -93,7 +108,9 @@ def run_models(models: list[ScreeningModel], seqs: list[str], log=print) -> dict
                 out[m.name] = m.predict(seqs)
             except ContractError:
                 raise
-            except Exception as exc:  # e.g. weights missing at predict time: not run, never a pass
+            except (
+                Exception
+            ) as exc:  # e.g. weights missing at predict time: not run, never a pass
                 m.status, m.detail = "error", f"{type(exc).__name__}: {exc}"
                 log(f"  model '{m.name}' failed and is reported as not run: {m.detail}")
         elif m.status == "error":
@@ -102,4 +119,7 @@ def run_models(models: list[ScreeningModel], seqs: list[str], log=print) -> dict
 
 
 def status_table(models: list[ScreeningModel]) -> dict[str, dict]:
-    return {m.name: {"objective": m.objective, "status": m.status, "detail": m.detail} for m in models}
+    return {
+        m.name: {"objective": m.objective, "status": m.status, "detail": m.detail}
+        for m in models
+    }

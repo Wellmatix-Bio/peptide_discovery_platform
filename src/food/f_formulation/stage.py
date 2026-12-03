@@ -13,8 +13,11 @@ UNKNOWN = "UNKNOWN"
 UNDEFINED = "UNDEFINED"
 UNSUPPORTED_MODIFICATION = "UNSUPPORTED_MODIFICATION"
 
-PURIFIED_PEPTIDE, HYDROLYSATE = "purified_peptide", "hydrolysate"
-INGREDIENT_TYPES = (PURIFIED_PEPTIDE, HYDROLYSATE)
+# MARK: HYDROLYSATE
+# PURIFIED_PEPTIDE, HYDROLYSATE = "purified_peptide", "hydrolysate"
+# INGREDIENT_TYPES = (PURIFIED_PEPTIDE, HYDROLYSATE)
+PURIFIED_PEPTIDE = "purified_peptide"
+INGREDIENT_TYPES = (PURIFIED_PEPTIDE,)
 
 FEASIBLE, EXCEEDS_MAXIMUM = "FEASIBLE", "EXCEEDS_MAXIMUM"  # ingredient loading against the maximum
 CALCULATED, MEASURED_PLUS_CALCULATED, PREDICTED, SEQUENCE_SCREEN = "CALCULATED", "MEASURED_PLUS_CALCULATED", "PREDICTED", "SEQUENCE_SCREEN"
@@ -327,35 +330,137 @@ def _solubility_prediction(screening: dict) -> bool | None:
     return True if label == "predicted_soluble" else False if label == "predicted_insoluble" else None
 
 
+@dataclass(frozen=True)
+class PeptideDelivery:
+    ingredient_dose_mg: float  # the mass of the ingredient per serving
+    peptide_content_pct: float  # of the ingredient's mass: the purified peptide's purity
+    target_peptide_dose_mg: float  # the mass of the target peptide in that dose
+    ingredient_mg_per_mg_peptide: float | None  # None when the content is 0
+    basis: str  # MEASURED; ENTERED (a purity as entered, not verified); or the basis of the content Module D calculated (THEORETICAL, ASSUMED, MEASURED_INPUTS)
+
+
+def peptide_delivery(dose_mg: float, peptide_content_pct: float, basis: str) -> PeptideDelivery:
+    """The target peptide per serving: ingredient dose x content / 100 (200 mg of an ingredient with 80% peptide delivers 160 mg). Raises ValueError for a negative dose or a content outside 0 to 100."""
+    if dose_mg < 0 or not 0 <= peptide_content_pct <= 100:
+        raise ValueError("dose_mg must be >= 0 and peptide_content_pct between 0 and 100")
+    return PeptideDelivery(dose_mg, peptide_content_pct, dose_mg * peptide_content_pct / 100, 100 / peptide_content_pct if peptide_content_pct else None, basis)
+
+
+def purity_content_pct(purity: float) -> float:
+    """A purified peptide's content in percent of the ingredient: its purity, a fraction above 0 and up to 1, x 100."""
+    if not 0 < purity <= 1:
+        raise ValueError("purity must be a fraction above 0 and up to 1")
+    return purity * 100
+
+
 def _measured_solubility(measurements: dict) -> MeasuredSolubility | None:
     value, ph, temperature = (measurements.get(k) for k in ("solubility_mg_per_ml", "ph", "temperature_c"))
     return None if None in (value, ph, temperature) else MeasuredSolubility(value, ph, temperature)
 
 
+# MARK: HYDROLYSATE
+# SCOPE_INGREDIENT, SCOPE_TARGET_PEPTIDE = "ingredient", "target_peptide_only"  # what a sequence-based result describes: a purified peptide ingredient is the peptide; a hydrolysate is a mixture
+SCOPE_INGREDIENT = "ingredient"  # what a sequence-based result describes: the purified peptide ingredient
+MATRIX_COLUMNS = ("Tablet", "Capsule", "Powder", "Drink")
+TEST_REQUIRED, INPUT_REQUIRED = "Test required", "Input required"
+EVIDENCE_WORDS = {MEASURED_PLUS_CALCULATED: "Measured", PREDICTED: "Predicted"}
+
+
+def _ok(section: dict | None) -> dict | None:
+    return section if section and section.get("status") == "OK" else None
+
+
+EXPERIMENTAL_ATTRIBUTES = {"thermal_stability": "Thermal stability", "excipient_compatibility": "Excipient compatibility", "shelf_life": "Shelf life", "moisture_stability": "Moisture stability",
+                           "ph_stability": "pH stability", "processing_compatibility": "Processing compatibility"}  # attributes only an experiment can answer
+
+
+def _experimental_cells(assessments: list[dict], attribute: str) -> list[str | None]:
+    """The outcome per format, as the user entered it: the last result for the attribute with QC Pass that is not test data, for that format or for all formats (format absent). None where there is none."""
+    usable = [a for a in assessments if a.get("attribute") == attribute and a.get("qc") == "Pass" and not a.get("is_test_data")]
+    return [next((a["outcome"] for a in reversed(usable) if a.get("format") in (None, column)), None) for column in MATRIX_COLUMNS]
+
+
+def comparison_matrix(sections: dict, material: str | None, screening: dict, experimental_assessments: list[dict] | None = None) -> dict:
+    """The attribute-by-attribute comparison of the four formats, from the assessment's own sections, Module C's predictions and the experimental assessments given: no new calculation and no score.
+    What none of them supports is Unknown with the test or input it needs. An experimental result describes the
+    ingredient tested. An experimental assessment is {attribute, outcome (the user's own words), qc (Pending, Pass or Fail), is_test_data, format (optional: all formats when absent)}, as in Module E;
+    only real data with QC Pass is used."""
+    # MARK: HYDROLYSATE
+    # target = " (target peptide only)" if material != PURIFIED_PEPTIDE else ""
+    # prefix = "Target peptide: " if material != PURIFIED_PEPTIDE else ""
+    target, prefix = "", ""
+    row = lambda attribute, cells, evidence: {"attribute": attribute, "cells": dict(zip(MATRIX_COLUMNS, cells)),  # noqa: E731
+                                              "evidence": dict(zip(MATRIX_COLUMNS, evidence if isinstance(evidence, list) else [evidence] * 4))}  # one per cell, or one for the whole row
+    cap, powder, bev = (_ok(sections.get(k)) for k in ("capsule", "powder", "beverage"))
+    tab_, n = _ok(sections.get("tablet")), cap["capsule_count"] if cap else 0
+    cells = [f"{tab_['tablet_count']} tablet{'s' if tab_['tablet_count'] != 1 else ''} per serving" if tab_ else "Unknown", f"{n} capsule{'s' if n != 1 else ''} per serving" if cap else "Unknown",
+             f"{powder['ingredient_loading_pct']:.1f}% of the powder" if powder else "Unknown", f"{bev['concentration_pct_wv']:.2f}% w/v" if bev else "Unknown"]
+    rows = [row("Ingredient loading", cells, ["Calculated" if c != "Unknown" else INPUT_REQUIRED for c in cells])]
+    sol = [(_ok(sections.get(k)) or {}) for k in ("powder_solubility",)] + [((_ok(sections.get("beverage")) or {}).get("solubility") or {})]
+    sol_cells = [s_.get("feasibility", "Unknown") if s_.get("feasibility") not in (None, UNKNOWN) else "Unknown" for s_ in sol]
+    sol_evidence = [EVIDENCE_WORDS.get(s_.get("evidence_type"), TEST_REQUIRED) if c != "Unknown" else TEST_REQUIRED for s_, c in zip(sol, sol_cells)]
+    rows.append(row("Solubility", ["Dissolution test required", "Dissolution test required", *sol_cells], [TEST_REQUIRED, TEST_REQUIRED, *sol_evidence]))
+    label = (screening.get("bitterness") or {}).get("label")
+    bitter = "Potential limitation" if label == "predicted_bitter" else "No limitation predicted" if label == "predicted_not_bitter" else "Unknown"
+    rows.append(row("Bitterness", [(prefix + bitter) if bitter != "Unknown" else bitter] * 4, f"Predicted{target}" if bitter != "Unknown" else TEST_REQUIRED))
+    agg = (screening.get("aggregation") or {}).get("label")
+    aggregation = "Potential limitation" if agg == "predicted_aggregation_prone" else "No limitation predicted" if agg == "predicted_not_aggregation_prone" else "Unknown"
+    rows.append(row("Aggregation", [(prefix + aggregation) if aggregation != "Unknown" else aggregation] * 4, f"Predicted{target}" if aggregation != "Unknown" else TEST_REQUIRED))
+    ox, deam = _ok(sections.get("oxidation")), _ok(sections.get("deamidation"))
+    oxidation = "Unknown" if not ox else prefix + ("Residue alerts" if ox["detected"] else "No residue alerts")
+    rows.append(row("Oxidation", [oxidation] * 4, f"Sequence screen{target}" if ox else INPUT_REQUIRED))
+    deamidation = "Unknown" if not deam else prefix + ("Priority alerts" if deam["priority_alert_count"] else "Residue alerts" if deam["detected"] else "No residue alerts")
+    rows.append(row("Deamidation", [deamidation] * 4, f"Sequence screen{target}" if deam else INPUT_REQUIRED))
+    for key, name in EXPERIMENTAL_ATTRIBUTES.items():
+        found = _experimental_cells(experimental_assessments or [], key)
+        rows.append(row(name, [c or "Unknown" for c in found], ["Measured" if c else TEST_REQUIRED for c in found]))
+    return {"columns": list(MATRIX_COLUMNS), "rows": rows}
+
+
 def assess_formulation(ingredient_data: dict, dose_mg: float | None, formulation_parameters: dict, screening_predictions: dict | None = None,
-                       experimental_measurements: dict | None = None, biological_evidence: dict | None = None) -> dict:
+                       experimental_measurements: dict | None = None, experimental_assessments: list[dict] | None = None) -> dict:
     """Runs every Module F calculation that its inputs allow and returns them in one structure; `status` says which ran. Nothing is read from outside the arguments.
 
-    ingredient_data: id, material_type (purified_peptide or hydrolysate), sequence, n_terminus and c_terminus (FREE when absent), purity, composition.
+    ingredient_data: id, material_type (purified_peptide), sequence, n_terminus and c_terminus (FREE when absent), purity, composition.
     formulation_parameters: ph and temperature_c of the formulation, and the sections
         tablet {total_mass_mg, max_loading_pct}, capsule {capsule_volume_ml, bulk_density_mg_ml, loading_pct},
         powder {filler_mg, flavoring_mg, sweetener_mg, reconstitution_volume_ml}, beverage {volume_ml}.
     screening_predictions: the Module C outputs by model name (solubility, bitterness, aggregation, protease_susceptibility); the solubility label stands in for a missing measurement.
     experimental_measurements: solubility_mg_per_ml with the ph and temperature_c it was measured at (used only at the formulation's own pH and temperature); other entries are reported as given.
-    biological_evidence: reported as given.
+    experimental_assessments: [{attribute, outcome, qc, is_test_data, format?}]: reported as given; the usable ones (real data with QC Pass) fill the matrix's experimental rows.
     A calculation whose required input is missing is MISSING_INPUT and the others still run; what no input supports is UNKNOWN.
     """
-    screening, measurements, evidence = screening_predictions or {}, experimental_measurements or {}, biological_evidence or {}
+    screening, measurements, assessments = screening_predictions or {}, experimental_measurements or {}, experimental_assessments or []
     fp, dose = formulation_parameters or {}, dose_mg
     tablet, capsule, powder, beverage = (fp.get(k) or {} for k in ("tablet", "capsule", "powder", "beverage"))
     ph, temperature = fp.get("ph"), fp.get("temperature_c")
     material, sequence = ingredient_data.get("material_type"), ingredient_data.get("sequence")
     n_term, c_term = ingredient_data.get("n_terminus") or "FREE", ingredient_data.get("c_terminus") or "FREE"
-    measured, predicted = _measured_solubility(measurements), _solubility_prediction(screening)
+    # MARK: HYDROLYSATE
+    # hydrolysate = material == HYDROLYSATE
+    # scope = SCOPE_INGREDIENT if material == PURIFIED_PEPTIDE else SCOPE_TARGET_PEPTIDE
+    scope = SCOPE_INGREDIENT
+    measured = _measured_solubility(measurements)
+    # MARK: HYDROLYSATE
+    # predicted = None if hydrolysate else _solubility_prediction(screening)  # the model scores one peptide, not the mixture a hydrolysate is
+    predicted = _solubility_prediction(screening)
+    # MARK: HYDROLYSATE
+    # calculated = ingredient_data.get("calculated_peptide_content") or {}
+    purity = ingredient_data.get("purity")
+    # MARK: HYDROLYSATE
+    # if measurements.get("peptide_content_pct") is not None:
+    #     delivery_inputs, content, content_basis = {"dose_mg": dose}, measurements["peptide_content_pct"], "MEASURED"
+    # elif hydrolysate:
+    #     delivery_inputs, content, content_basis = {"dose_mg": dose, "peptide_content_pct": calculated.get("pct")}, calculated.get("pct"), calculated.get("basis")
+    # else:
+    #     delivery_inputs, content, content_basis = {"dose_mg": dose, "purity": purity}, purity, "ENTERED"
+    delivery_inputs, content, content_basis = {"dose_mg": dose, "purity": purity}, purity, "ENTERED"
 
     sections = {
         "loading": _section({"material_type": material, "dose_mg": dose, "tablet.total_mass_mg": tablet.get("total_mass_mg"), "tablet.max_loading_pct": tablet.get("max_loading_pct")},
                             lambda: ingredient_loading(material, dose, tablet["total_mass_mg"], tablet["max_loading_pct"])),
+        **({"peptide_delivery": _section(delivery_inputs, lambda: peptide_delivery(dose, purity_content_pct(content), content_basis))}
+           if material in INGREDIENT_TYPES else {}),
         "tablet": _section({"dose_mg": dose, "tablet.total_mass_mg": tablet.get("total_mass_mg"), "tablet.max_loading_pct": tablet.get("max_loading_pct")},
                            lambda: tablet_count(dose, tablet["total_mass_mg"], tablet["max_loading_pct"])),
         "capsule": _section({"dose_mg": dose, **{f"capsule.{k}": capsule.get(k) for k in ("capsule_volume_ml", "bulk_density_mg_ml", "loading_pct")}},
@@ -371,14 +476,18 @@ def assess_formulation(ingredient_data: dict, dose_mg: float | None, formulation
         "oxidation": _section({"sequence": sequence}, lambda: oxidation_liabilities(sequence)),
         "deamidation": _section({"sequence": sequence}, lambda: deamidation_liabilities(sequence)),
     }
+    for name in ("charge", "isoelectric_point", "oxidation", "deamidation"):
+        sections[name] = {**sections[name], "applies_to": scope}  # these describe the ingredient, the purified peptide
     return {
         "ingredient": {**{k: ingredient_data.get(k) for k in ("id", "material_type", "sequence", "purity", "composition")}, "n_terminus": n_term, "c_terminus": c_term,
                        "termini_assumed_free": [k for k in ("n_terminus", "c_terminus") if not ingredient_data.get(k)]},
         "dose_mg": dose,
         **sections,
         "screening": {name: screening.get(name, UNKNOWN) for name in ("solubility", "bitterness", "aggregation", "protease_susceptibility")},
+        "screening_applies_to": scope,
+        "comparison_matrix": comparison_matrix(sections, material, screening, assessments),
         "experimental_measurements": measurements or UNKNOWN,
-        "biological_evidence": evidence or UNKNOWN,
+        "experimental_assessments": assessments or UNKNOWN,
         "status": {name: section["status"] for name, section in sections.items()},
     }
 

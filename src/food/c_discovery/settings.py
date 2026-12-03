@@ -57,7 +57,7 @@ SHORTLIST_MAX_SYNTHETIC = 4
 #: A peptide is eligible for the shortlist when it equals, contains or is a fragment of an evidence peptide whose reported effect is positive or mixed. There is no cap on how many
 #: eligible peptides lack an exact match. No-evidence peptides are not eligible, and sequence-similarity-only peptides are eligible only through SHORTLIST_EVIDENCE_DIGESTED. (Decided 2026-11-25.)
 SHORTLIST_EVIDENCE = ("EXACT_SEQUENCE", "CONTAINS_REFERENCE", "CONTAINED_IN_REFERENCE")
-SHORTLIST_EVIDENCE_DIGESTED = ("SEQUENCE_SIMILARITY",)  # also eligible for a digested peptide, only when the nearest evidence peptide's effect is positive (mixed does not count)
+SHORTLIST_EVIDENCE_DIGESTED = ("SEQUENCE_SIMILARITY",)  # also eligible for a digested peptide, when the nearest evidence peptide's effect is positive or most of the similar evidence peptides (at or above NEAR_THRESHOLD) are positive
 N_CONTROLS = 3  # positive and negative reference controls each
 
 

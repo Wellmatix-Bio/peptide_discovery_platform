@@ -98,10 +98,12 @@ def test_the_uncut_bond_fraction_comes_with_cut_positions_and_the_statement_that
     assert g["statement"] == UNCUT_BOND_FRACTION_STATEMENT and "does not measure survival in the gastrointestinal tract" in g["statement"] and "gut_survival" not in g
 
 
-def test_the_comparison_materials_name_parent_proteins_hydrolysates_and_reference_peptides():
+def test_the_comparison_materials_name_parent_proteins_and_reference_peptides():
     cm = build_dossier(DESIGNED, CONTROLS).comparison_materials
     assert cm["parent_proteins"] and all(p["accession"] for p in cm["parent_proteins"])
-    assert cm["hydrolysates"] and all(h["pathway"] and h["stages"] for h in cm["hydrolysates"]) and "not existing records" in cm["note"]
+    # MARK: HYDROLYSATE
+    # assert cm["hydrolysates"] and all(h["pathway"] and h["stages"] for h in cm["hydrolysates"]) and "not existing records" in cm["note"]
+    assert "hydrolysates" not in cm
     roles = [r["role"] for r in cm["reference_peptides"]]
     assert "template fragment" in roles and "reference peptide the design was steered toward" in roles and roles.count("positive_control") == 3 and roles.count("negative_control") == 3
     assert any(r["role"].startswith("closest evidence peptide") for r in cm["reference_peptides"])

@@ -616,13 +616,32 @@ def test_the_ingredient_assessment_gives_the_yield_the_route_and_the_properties_
     r = client.post(url, json={"protein_id": f"PX:1-{len(digested['sequence']) + 8}", "available_mass_mg": 1000})
     assert r.status_code == 200
     a = r.json()
-    assert a["status"] == "ASSUMPTION" and a["sequence"] == digested["sequence"] and 0 < a["yield_fraction"] < 1 and a["max_yield_mg"] == pytest.approx(a["yield_fraction"] * 1000)
+    assert a["status"] == "ASSUMPTION" and a["sequence"] == digested["sequence"] and a["max_yield_mg"] == pytest.approx(a["yield_fraction"] * 1000) and (0 < a["yield_fraction"] < 1) == (a["release_verdict"] == "intact")  # only an intact release yields
     assert a["length"] == len(digested["sequence"]) and a["production_route"]["pathway"] and a["release_verdict"] == a["production_route"]["verdict"] and isinstance(a["internal_cleavage_sites"], list)
     assert {"monoisotopic_mass", "net_charge_ph7_4", "aromatic_fraction", "cysteine_count", "mz_plus1", "mz_plus2"} <= set(a)
     optional = client.post(url, json={"protein_id": a["protein_id"]}).json()  # no mass, no settings
     assert optional["max_yield_mg"] is None and optional["available_mass_mg"] is None and optional["yield_fraction"] == pytest.approx(a["yield_fraction"])
     trypsin = client.post(url, json={"protein_id": a["protein_id"], "proteases": ["trypsin"], "max_missed_cleavages": 0})
     assert trypsin.status_code == 200 and trypsin.json()["production_route"]["pathway"] == "trypsin_only"
+
+
+def test_the_ingredient_assessment_gives_mass_balance_cost_and_the_three_ingredient_types_with_unknowns_left_null(with_a_protein):
+    client, job_id, digested, _ = with_a_protein
+    url = f"/api/v1/jobs/food/{job_id}/candidates/{digested['id']}/ingredient-assessment"
+    pid = f"PX:1-{len(digested['sequence']) + 8}"
+    bare = client.post(url, json={"protein_id": pid, "available_mass_mg": 1000}).json()
+    assert bare["mass_balance"]["released_peptide"] == {"value": None, "basis": None} and bare["cost"]["total"]["value"] is None
+# MARK: HYDROLYSATE
+    # assert [t["ingredient_type"] for t in bare["ingredient_types"]] == ["intact_protein", "hydrolysate", "purified_peptide"]
+    # assert bare["hydrolysate_mass_balance"]["hydrolysate"] == {"value": None, "basis": None} and "purification" not in bare["hydrolysate_cost"] and bare["hydrolysate_cost"]["total"]["value"] is None
+    # MARK: HYDROLYSATE
+    # the intact protein profile is switched off as well: only the purified peptide is considered
+    assert [t["ingredient_type"] for t in bare["ingredient_types"]] == ["purified_peptide"] and "hydrolysate_mass_balance" not in bare
+    given = {"release_efficiency": {"value": 0.8, "basis": "ASSUMED"}, "protein_price_per_g": {"value": 2, "basis": "MEASURED"}}
+    r = client.post(url, json={"protein_id": pid, "available_mass_mg": 1000, "production": given}).json()
+    assert r["mass_balance"]["released_peptide"]["value"] == pytest.approx(r["max_yield_mg"] * 0.8) and r["mass_balance"]["released_peptide"]["basis"] == "ASSUMED"
+    assert r["cost"]["protein"] == {"value": pytest.approx(2.0), "basis": "MEASURED"} and r["cost"]["total"]["value"] is None
+    assert client.post(url, json={"protein_id": pid, "production": {"purity": {"value": 0, "basis": "ASSUMED"}}}).status_code == 422
 
 
 def test_the_ingredient_assessment_refuses_what_has_no_enzymatic_route(with_a_protein):
@@ -637,7 +656,7 @@ def test_the_ingredient_assessment_refuses_what_has_no_enzymatic_route(with_a_pr
         assert client.post(f"{base}/{digested['id']}/ingredient-assessment", json=bad).status_code == 422
 
 
-FORMULATION = {"material_type": "purified_peptide", "dose_mg": 1000, "formulation_parameters": {
+FORMULATION = {"material_type": "purified_peptide", "dose_mg": 1000, "purity": 0.9, "formulation_parameters": {
     "ph": 4, "temperature_c": 25, "tablet": {"total_mass_mg": 500, "max_loading_pct": 40}, "capsule": {"capsule_volume_ml": 0.5, "bulk_density_mg_ml": 800, "loading_pct": 50},
     "powder": {"filler_mg": 3000, "flavoring_mg": 1000, "sweetener_mg": 1000, "reconstitution_volume_ml": 250}, "beverage": {"volume_ml": 200}},
     "experimental_measurements": {"solubility_mg_per_ml": 10, "ph": 4, "temperature_c": 25}}
@@ -669,6 +688,31 @@ def test_with_no_inputs_only_the_sequence_based_calculations_run(finished):
     assert a["isoelectric_point"]["status"] == a["oxidation"]["status"] == a["deamidation"]["status"] == "OK" and a["ingredient"]["termini_assumed_free"] == ["n_terminus", "c_terminus"]
 
 
+# MARK: HYDROLYSATE
+# def test_a_hydrolysate_gets_the_peptide_delivered_from_module_d_or_a_measured_content(with_a_protein):
+#     client, job_id, digested, designed = with_a_protein
+#     pid = f"PX:1-{len(digested['sequence']) + 8}"
+#     url = formulation_url(job_id, digested["id"])
+#     efficiency = {"value": 0.5, "basis": "ASSUMED"}
+#     base = {"material_type": "hydrolysate", "protein_id": pid, "dose_mg": 1000}
+#     assessed = client.post(f"/api/v1/jobs/food/{job_id}/candidates/{digested['id']}/ingredient-assessment", json={"protein_id": pid, "production": {"release_efficiency": efficiency}}).json()
+#     calculated = client.post(url, json={**base, "release_efficiency": efficiency}).json()["assessment"]["peptide_delivery"]
+#     fraction = next(t for t in assessed["ingredient_types"] if t["ingredient_type"] == "hydrolysate")["peptide_fraction"]["value"]
+#     assert calculated["basis"] == "ASSUMED" and calculated["peptide_content_pct"] == pytest.approx(fraction * 100) and calculated["target_peptide_dose_mg"] == pytest.approx(calculated["peptide_content_pct"] * 10) and calculated["ingredient_dose_mg"] == 1000  # the same fraction as Module D's
+#     measured = client.post(url, json={**base, "release_efficiency": efficiency, "experimental_measurements": {"peptide_content_pct": 4}}).json()["assessment"]["peptide_delivery"]
+#     assert measured["basis"] == "MEASURED" and measured["target_peptide_dose_mg"] == pytest.approx(40)
+#     assert client.post(url, json=base).json()["assessment"]["peptide_delivery"]["missing"] == ["peptide_content_pct"]  # no release efficiency: unknown
+#     assert client.post(url, json={"material_type": "hydrolysate", "dose_mg": 1000}).json()["assessment"]["peptide_delivery"]["missing"] == ["peptide_content_pct"]
+#     pure = client.post(url, json={"material_type": "purified_peptide", "dose_mg": 200, "purity": 0.8}).json()["assessment"]
+#     assert pure["peptide_delivery"]["target_peptide_dose_mg"] == pytest.approx(160) and pure["peptide_delivery"]["basis"] == "ENTERED" and pure["charge"]["applies_to"] == "ingredient"
+#     assert client.post(url, json={"material_type": "purified_peptide", "dose_mg": 200}).json()["assessment"]["peptide_delivery"]["missing"] == ["purity"]
+#     assert client.post(url, json={**base}).json()["assessment"]["charge"]["applies_to"] == "target_peptide_only"
+#     assert client.post(url, json={"material_type": "hydrolysate", "release_efficiency": efficiency}).status_code == 422  # needs a protein
+#     assert client.post(formulation_url(job_id, designed["id"]), json={"material_type": "hydrolysate", "protein_id": pid}).status_code == 422  # a designed peptide is in no protein
+#     assert client.post(url, json={"material_type": "hydrolysate", "protein_id": "P-NOPE"}).status_code == 422
+#     assert client.post(url, json={"material_type": "hydrolysate", "protein_id": "PY:1-12"}).status_code == 422  # does not contain the peptide
+
+
 def test_the_stored_solubility_prediction_answers_when_no_measurement_matches(finished):
     client, run_dir, job_id = finished
     ranked = [json.loads(line) for line in (run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -687,7 +731,35 @@ def test_the_formulation_assessment_refuses_an_unknown_peptide_an_unfinished_run
         assert client.post(formulation_url(job_id, ranked[0]["id"]), json=bad).status_code == 422
     designed = next(c for c in ranked if c["origin_type"] == "SYNTHETIC_DESIGN")
     assert client.post(formulation_url(job_id, designed["id"]), json={}).status_code == 200  # sequence-based calculations apply to a designed peptide too
-    bad_number = client.post(formulation_url(job_id, ranked[0]["id"]), json={"material_type": "hydrolysate", "dose_mg": -5, "formulation_parameters": {"tablet": {"total_mass_mg": 500, "max_loading_pct": 40}}})
+    # MARK: HYDROLYSATE
+    # bad_number = client.post(formulation_url(job_id, ranked[0]["id"]), json={"material_type": "hydrolysate", "dose_mg": -5, "formulation_parameters": {"tablet": {"total_mass_mg": 500, "max_loading_pct": 40}}})
+    bad_number = client.post(formulation_url(job_id, ranked[0]["id"]), json={"material_type": "purified_peptide", "dose_mg": -5, "formulation_parameters": {"tablet": {"total_mass_mg": 500, "max_loading_pct": 40}}})
     assert bad_number.status_code == 200 and bad_number.json()["assessment"]["loading"]["status"] == "INVALID_INPUT" and bad_number.json()["assessment"]["status"]["isoelectric_point"] == "OK"  # a bad value marks only its section
     (run_dir / "results.json").write_text(json.dumps({"status": "running"}))
     assert client.post(formulation_url(job_id, ranked[0]["id"]), json={}).status_code == 404
+
+
+def test_a_validation_decision_is_recorded_listed_and_checked_in_module_e(finished):
+    client, run_dir, job_id = finished
+    pid = json.loads((run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines()[0])["id"]
+    base = f"/api/v1/jobs/food/{job_id}/candidates/{pid}"
+    result = {"material": "Purified peptide", "endpoint": "Active GLP-1", "outcome": "Positive", "concentration": 10, "unit": "nM", "cell_model": "STC-1", "replicates": 3, "qc": "Pass", "is_test_data": False}
+    rid = client.post(f"{base}/assay-results", json=result).json()["record"]["id"]
+    approval = {"material": "Purified peptide", "decision": "Approved", "reviewer": "R", "assay_result_ids": [rid]}
+    assert client.post(f"{base}/validation-approvals", json={**approval, "assay_result_ids": ["assay-nope"]}).status_code == 422
+    assert client.post(f"{base}/validation-approvals", json=approval).status_code == 201
+    assert client.post(f"{base}/validation-approvals", json={**approval, "decision": "Not approved"}).status_code == 201
+    listed = client.get(f"/api/v1/jobs/food/{job_id}/validation-approvals", params={"peptide_id": pid}).json()["validation_approvals"]
+    assert [a["decision"] for a in listed] == ["Approved", "Not approved"]
+    assert client.post(f"/api/v1/jobs/food/{job_id}/candidates/NOPE/validation-approvals", json=approval).status_code == 404
+
+
+def test_experimental_assessments_fill_the_matrix_and_an_unknown_attribute_is_refused(finished):
+    client, run_dir, job_id = finished
+    pid = json.loads((run_dir / "candidates" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines()[0])["id"]
+    url = f"/api/v1/jobs/food/{job_id}/candidates/{pid}/formulation-assessment"
+    one = {"attribute": "shelf_life", "outcome": "Stable 6 months", "qc": "Pass", "is_test_data": False, "format": "Tablet"}
+    rows = {r["attribute"]: r for r in client.post(url, json={"experimental_assessments": [one]}).json()["assessment"]["comparison_matrix"]["rows"]}
+    assert rows["Shelf life"]["cells"]["Tablet"] == "Stable 6 months" and rows["Shelf life"]["cells"]["Drink"] == "Unknown"
+    assert client.post(url, json={"experimental_assessments": [{**one, "attribute": "taste"}]}).status_code == 422
+    assert client.post(url, json={"experimental_assessments": [{k: v for k, v in one.items() if k != "is_test_data"}]}).status_code == 422

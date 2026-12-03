@@ -45,6 +45,15 @@ def test_a_digested_peptide_is_eligible_with_similarity_only_when_the_nearest_ef
         assert not d["shortlisted"] and d["reason"] == "not eligible: its evidence is sequence similarity only"
 
 
+def test_a_digested_peptide_is_also_eligible_when_most_of_its_similar_evidence_peptides_are_positive():
+    similar = lambda pos, neg, mixed=0: {"near_positive_count": pos, "near_negative_count": neg, "near_mixed_count": mixed}  # noqa: E731
+    assert by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="mixed", **similar(3, 1))])["P1"]["shortlisted"]  # 3 of 4: the nearest is mixed, the majority positive
+    assert by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="negative", **similar(2, 1))])["P1"]["shortlisted"]
+    for counts in (similar(1, 1), similar(1, 2), similar(1, 1, 1), similar(0, 0)):  # a tie, a minority and none are not a majority
+        assert not by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="mixed", **counts)])["P1"]["shortlisted"]
+    assert not by_id([peptide(1, origin="SYNTHETIC_DESIGN", kind="SEQUENCE_SIMILARITY", effect="mixed", **similar(3, 0))])["P1"]["shortlisted"]  # a designed peptide still needs more than similarity
+
+
 def test_a_designed_peptide_is_not_eligible_with_similarity_only():
     d = by_id([peptide(1, origin="SYNTHETIC_DESIGN", kind="SEQUENCE_SIMILARITY", effect="positive")])["P1"]
     assert not d["shortlisted"] and d["reason"].startswith("not eligible")
@@ -94,3 +103,15 @@ def test_every_ranked_peptide_gets_exactly_one_decision_with_a_reason():
     decisions = shortlist.shortlist_decisions(rows)
     assert [d["peptide_id"] for d in decisions] == ["P1", "P2", "P3"] and all(d["reason"] for d in decisions)
     assert decisions[0]["reason"] == "on the shortlist (position 1)"
+
+
+def test_the_lookup_counts_the_similar_evidence_peptides_by_effect():
+    from food.c_discovery import settings
+    from food.c_discovery.evidence.lookup import EvidenceLookup
+
+    ev = lambda seq, direction: {"sequence": seq, "direction": direction, "study": "s", "assay": "a", "food_derivation": "", "tier": "t"}  # noqa: E731
+    lookup = EvidenceLookup([ev("LKPTAVGHW", "positive"), ev("LKPTAVGHY", "positive"), ev("LKPTAVGHF", "negative"), ev("DDDDEEEEKK", "positive")])
+    got = lookup.lookup("LKPTAVGHM")  # not equal to or inside any of them, and close to the first three only
+    assert got["evidence_type"] == "SEQUENCE_SIMILARITY"
+    assert (got["near_positive_count"], got["near_negative_count"], got["near_mixed_count"]) == (2, 1, 0) and settings.NEAR_THRESHOLD < 1
+    assert shortlist.majority_positive(got)

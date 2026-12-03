@@ -178,7 +178,8 @@ def comparison_blocks(d: FoodDossier) -> list:
     accession = {p.get("protein_id"): p.get("accession") or p.get("protein_id") for p in cm.get("parent_proteins", [])}
     parents = [f"{p.get('accession') or p.get('protein_id')} ({p.get('food_source')})" if p.get("food_source") else str(p.get("accession") or p.get("protein_id"))
                for p in cm.get("parent_proteins", [])]
-    hydrolysates = [f"{accession.get(h.get('parent_protein'), h.get('parent_protein'))}: {pathway_text(h['pathway'])}" for h in cm.get("hydrolysates", [])]
+    # MARK: HYDROLYSATE
+    # hydrolysates = [f"{accession.get(h.get('parent_protein'), h.get('parent_protein'))}: {pathway_text(h['pathway'])}" for h in cm.get("hydrolysates", [])]
     def role_text(role: str) -> str:
         if role.startswith("closest evidence peptide (") and role.endswith(")"):
             kind = role[len("closest evidence peptide ("):-1]
@@ -188,8 +189,11 @@ def comparison_blocks(d: FoodDossier) -> list:
     refs = [[role_text(r.get("role", "")), r.get("sequence"), r.get("source") if r.get("source") is not None else (number(r.get("similarity")) if r.get("similarity") is not None else "")]
             for r in cm.get("reference_peptides", []) if not str(r.get("role", "")).endswith("control")]
     short = lambda items, n: "; ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")  # noqa: E731
+    # MARK: HYDROLYSATE (the hydrolysate entry of the pairs below is switched off)
     blocks = [("title", "Compare with"),
-              ("pairs", keep([("Parent proteins", short(parents, 3)), ("Parent hydrolysates to prepare (parent protein and digestion route; not existing records)", short(hydrolysates, 2))]))]
+              ("pairs", keep([("Parent proteins", short(parents, 3))]))]
+    # MARK: HYDROLYSATE
+    # ("Parent hydrolysates to prepare (parent protein and digestion route; not existing records)", short(hydrolysates, 2)) was the second entry of the pairs above
     if refs:
         blocks.append(("table", ["Reference peptide", "Sequence", "Source or similarity"], refs, [0.5, 0.25, 0.25]))
     return blocks

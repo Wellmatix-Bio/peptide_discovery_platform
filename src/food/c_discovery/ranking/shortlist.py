@@ -25,10 +25,16 @@ def unfavourable_calls(c: dict) -> list[str]:
     return [text for key, (label, text) in UNFAVOURABLE.items() if c.get(key) == label]
 
 
+def majority_positive(c: dict) -> bool:
+    """True when more than half of the evidence peptides similar to this one (alignment at or above NEAR_THRESHOLD) have a positive effect; a mixed or negative one counts against."""
+    positive, similar = c.get("near_positive_count") or 0, sum(c.get(k) or 0 for k in ("near_positive_count", "near_negative_count", "near_mixed_count"))
+    return positive * 2 > similar
+
+
 def shortlist_decisions(final: list[dict]) -> list[dict]:
     """Walk the ranking in rank order and say, for every ranked peptide, whether it is on the shortlist and why not if it is not. A peptide is skipped when:
     1. its evidence is not an exact, contains or contained-in relationship to an evidence peptide with a positive or mixed effect (SHORTLIST_EVIDENCE); a digested peptide is also
-       eligible with sequence similarity alone when the nearest evidence peptide's effect is positive (SHORTLIST_EVIDENCE_DIGESTED);
+       eligible with sequence similarity alone when the nearest evidence peptide's effect is positive or most of the similar evidence peptides are positive (SHORTLIST_EVIDENCE_DIGESTED);
     2. a model itself calls it unfavourable (cytotoxic, aggregation-prone, insoluble or hard to synthesise);
     3. a higher-ranked peptide of the same parent protein family is already on the list;
     4. SHORTLIST_MAX_SYNTHETIC designed peptides are already on the list;
@@ -39,7 +45,7 @@ def shortlist_decisions(final: list[dict]) -> list[dict]:
         kind = c.get("evidence_type") or "NO_EVIDENCE"
         bad = unfavourable_calls(c)
         effect = c.get("evidence_direction")
-        eligible = effect in ("positive", "mixed") if kind in settings.SHORTLIST_EVIDENCE else not syn and kind in settings.SHORTLIST_EVIDENCE_DIGESTED and effect == "positive"
+        eligible = effect in ("positive", "mixed") if kind in settings.SHORTLIST_EVIDENCE else not syn and kind in settings.SHORTLIST_EVIDENCE_DIGESTED and (effect == "positive" or majority_positive(c))
         if not eligible:
             decision, reason = False, f"not eligible: its evidence is {EVIDENCE_WORDS.get(kind, kind)}"
         elif bad:

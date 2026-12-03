@@ -13,7 +13,9 @@ OriginType = Literal["DIGESTION_DERIVED", "SYNTHETIC_DESIGN", "LITERATURE_KNOWN"
 #: THEORETICAL is a prediction (an enzyme rule or a model); OBSERVED is a measurement (e.g. LC-MS/MS). They are never merged.
 EvidenceClass = Literal["THEORETICAL", "OBSERVED"]
 
-MaterialClass = Literal["peptide", "hydrolysate", "intact_protein"]
+# MARK: HYDROLYSATE
+# MaterialClass = Literal["peptide", "hydrolysate", "intact_protein"]
+MaterialClass = Literal["peptide"]
 
 
 class ParentOrigin(BaseModel):

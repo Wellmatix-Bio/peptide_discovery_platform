@@ -221,7 +221,8 @@ export interface paths {
          * Post Food Formulation Assessment
          * @description Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration
          *     and solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input
-         *     stops only the calculations that need it, and a value F refuses marks only its own section. Biological evidence is not used. 404 for an unknown run or peptide.
+         *     stops only the calculations that need it, and a value F refuses marks only its own section.
+         *     `comparison_matrix` lists tablet, capsule, powder and drink side by side. 404 for an unknown run or peptide.
          */
         post: operations["post_food_formulation_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__formulation_assessment_post"];
         delete?: never;
@@ -246,6 +247,28 @@ export interface paths {
          *     one of the run's or does not contain the peptide, or for settings the digestion engine refuses.
          */
         post: operations["post_food_ingredient_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__ingredient_assessment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/validation-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Validation Approval
+         * @description Record a reviewer's biological validation decision (`Approved` or `Not approved`) for a ranked peptide as one material, citing the stored assay results it rests on (real data with QC Pass, of
+         *     this peptide and material). The latest decision for a peptide, material and batch stands; Module F does not use it. 404 when the run is unknown or
+         *     unfinished or the peptide is not ranked in it; 422 for a cited result that does not qualify; 409 when the file kept changing while saving.
+         */
+        post: operations["post_food_validation_approval_api_v1_jobs_food__job_id__candidates__peptide_id__validation_approvals_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -405,6 +428,26 @@ export interface paths {
          * @description Same envelope as the pipeline status route; `stage` names the food stage that is running.
          */
         get: operations["get_food_job_status_api_v1_jobs_food__job_id__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/validation-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Validation Approvals
+         * @description The biological validation decisions stored for the run, or for one peptide when `peptide_id` is given, in the order saved; empty before any is saved.
+         */
+        get: operations["get_food_validation_approvals_api_v1_jobs_food__job_id__validation_approvals_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -610,6 +653,16 @@ export interface components {
          * @description One assay result as stored under its peptide in the run's candidates file.
          */
         AssayResult: {
+            /**
+             * Assay Interference Status
+             * @description Whether the material interferes with the assay readout.
+             */
+            assay_interference_status?: ("None detected" | "Detected" | "Not tested") | null;
+            /**
+             * Biological Replicates
+             * @description Distinct biological replicates among the raw GLP-1 measurements; None without them.
+             */
+            biological_replicates?: number | null;
             /** Cell Model */
             cell_model: string;
             /** Concentration */
@@ -619,15 +672,52 @@ export interface components {
              * @enum {string}
              */
             endpoint: "Active GLP-1" | "Total GLP-1";
+            /**
+             * Experiment Id
+             * @description Groups the measurements of one experiment.
+             */
+            experiment_id?: string | null;
+            /**
+             * Exposure Time
+             * @description How long the cells were exposed; with `exposure_time_unit`.
+             */
+            exposure_time?: number | null;
+            /** Exposure Time Unit */
+            exposure_time_unit?: ("min" | "h") | null;
+            /**
+             * Glp1
+             * @description Raw GLP-1 readings, one entry per technical measurement.
+             */
+            glp1?: components["schemas"]["Measurement"][] | null;
             /** Id */
             id: string;
+            /**
+             * Identity Confirmed
+             * @description Whether the tested material was confirmed to be what it is meant to be.
+             */
+            identity_confirmed?: boolean | null;
             /** Is Test Data */
             is_test_data: boolean;
             /**
              * Material
-             * @enum {string}
+             * @constant
              */
-            material: "Purified peptide" | "Hydrolysate" | "Intact protein";
+            material: "Purified peptide";
+            /**
+             * Material Batch Id
+             * @description The batch of the ingredient that was actually tested.
+             */
+            material_batch_id?: string | null;
+            /**
+             * Measurement Unit
+             * @description Unit of the GLP-1 and control measurements, e.g. pg/mL.
+             */
+            measurement_unit?: string | null;
+            /**
+             * Negative Control
+             * @description The negative reference.
+             */
+            negative_control?: components["schemas"]["Measurement"][] | null;
             /**
              * Outcome
              * @enum {string}
@@ -636,25 +726,60 @@ export interface components {
             /** Peptide Id */
             peptide_id: string;
             /**
+             * Positive Control
+             * @description Confirms the assay works.
+             */
+            positive_control?: components["schemas"]["Measurement"][] | null;
+            /**
              * Qc
              * @enum {string}
              */
             qc: "Pending" | "Pass" | "Fail";
             /** Recorded At */
             recorded_at: string;
-            /** Replicates */
+            /**
+             * Replicates
+             * @description As entered; derived from the raw GLP-1 measurements (their biological replicates) when they are given.
+             */
             replicates: number;
+            /**
+             * Technical Measurements
+             * @description Technical measurements under each biological replicate id of the raw GLP-1 measurements.
+             */
+            technical_measurements?: {
+                [key: string]: number;
+            } | null;
             /**
              * Unit
              * @enum {string}
              */
             unit: "µM" | "nM" | "mg/mL" | "µg/mL";
+            /**
+             * Vehicle Control
+             * @description The baseline.
+             */
+            vehicle_control?: components["schemas"]["Measurement"][] | null;
+            /**
+             * Viability
+             * @description Cell viability readings; a possible cytotoxic effect.
+             */
+            viability?: components["schemas"]["Measurement"][] | null;
+            /** Viability Unit */
+            viability_unit?: string | null;
         };
         /**
          * AssayResultInput
          * @description What the biology team reports about one assay of one peptide (the fields of the dashboard's assay form). It is an observation: it never changes a peptide's rank, its predictions or its evidence class.
+         *
+         *     The raw data, controls and the fields after `qc` are optional (not recorded: None), so earlier results stay valid. `replicates` is required only without raw GLP-1 measurements: with them the server
+         *     derives it as the number of biological replicates. `outcome` and `qc` stay as the biology team enters them: no approved acceptance or QC rules exist to derive them.
          */
         AssayResultInput: {
+            /**
+             * Assay Interference Status
+             * @description Whether the material interferes with the assay readout.
+             */
+            assay_interference_status?: ("None detected" | "Detected" | "Not tested") | null;
             /** Cell Model */
             cell_model: string;
             /** Concentration */
@@ -664,30 +789,84 @@ export interface components {
              * @enum {string}
              */
             endpoint: "Active GLP-1" | "Total GLP-1";
+            /**
+             * Experiment Id
+             * @description Groups the measurements of one experiment.
+             */
+            experiment_id?: string | null;
+            /**
+             * Exposure Time
+             * @description How long the cells were exposed; with `exposure_time_unit`.
+             */
+            exposure_time?: number | null;
+            /** Exposure Time Unit */
+            exposure_time_unit?: ("min" | "h") | null;
+            /**
+             * Glp1
+             * @description Raw GLP-1 readings, one entry per technical measurement.
+             */
+            glp1?: components["schemas"]["Measurement"][] | null;
+            /**
+             * Identity Confirmed
+             * @description Whether the tested material was confirmed to be what it is meant to be.
+             */
+            identity_confirmed?: boolean | null;
             /** Is Test Data */
             is_test_data: boolean;
             /**
              * Material
-             * @enum {string}
+             * @constant
              */
-            material: "Purified peptide" | "Hydrolysate" | "Intact protein";
+            material: "Purified peptide";
+            /**
+             * Material Batch Id
+             * @description The batch of the ingredient that was actually tested.
+             */
+            material_batch_id?: string | null;
+            /**
+             * Measurement Unit
+             * @description Unit of the GLP-1 and control measurements, e.g. pg/mL.
+             */
+            measurement_unit?: string | null;
+            /**
+             * Negative Control
+             * @description The negative reference.
+             */
+            negative_control?: components["schemas"]["Measurement"][] | null;
             /**
              * Outcome
              * @enum {string}
              */
             outcome: "Inconclusive" | "Positive" | "Negative";
             /**
+             * Positive Control
+             * @description Confirms the assay works.
+             */
+            positive_control?: components["schemas"]["Measurement"][] | null;
+            /**
              * Qc
              * @enum {string}
              */
             qc: "Pending" | "Pass" | "Fail";
             /** Replicates */
-            replicates: number;
+            replicates?: number | null;
             /**
              * Unit
              * @enum {string}
              */
             unit: "µM" | "nM" | "mg/mL" | "µg/mL";
+            /**
+             * Vehicle Control
+             * @description The baseline.
+             */
+            vehicle_control?: components["schemas"]["Measurement"][] | null;
+            /**
+             * Viability
+             * @description Cell viability readings; a possible cytotoxic effect.
+             */
+            viability?: components["schemas"]["Measurement"][] | null;
+            /** Viability Unit */
+            viability_unit?: string | null;
         };
         /** BriefFields */
         BriefFields: {
@@ -1623,7 +1802,7 @@ export interface components {
         FoodFormulationAssessment: {
             /**
              * Assessment
-             * @description One entry per calculation (loading, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`) or INVALID_INPUT (with `error`), and the `status` map of all of them.
+             * @description One entry per calculation (loading, peptide_delivery, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`), INVALID_INPUT (with `error`), and the `status` map of all of them; peptide_delivery is the target peptide delivered per serving (the dose x the purity).
              */
             assessment: {
                 [key: string]: unknown;
@@ -1642,16 +1821,24 @@ export interface components {
              * @description The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).
              */
             dose_mg?: number | null;
+            /**
+             * Experimental Assessments
+             * @description Experimental results for the comparison matrix's stability, compatibility and processing rows. Only real data with QC Pass is used; the last one per attribute and format stands.
+             */
+            experimental_assessments?: components["schemas"]["FormulationExperimentalAssessment"][];
             experimental_measurements?: components["schemas"]["FormulationMeasurement"] | null;
             formulation_parameters?: components["schemas"]["FormulationParameters"];
             /** Material Type */
-            material_type?: ("purified_peptide" | "hydrolysate") | null;
+            material_type?: "purified_peptide" | null;
             /**
              * N Terminus
              * @description Free when omitted; the assessment says so.
              */
             n_terminus?: ("FREE" | "ACETYLATED" | "FORMYLATED" | "PYROGLUTAMATE") | null;
-            /** Purity */
+            /**
+             * Purity
+             * @description A purified peptide's purity: the fraction (above 0, up to 1) of the ingredient that is the target peptide. The target peptide dose is the ingredient dose x purity.
+             */
             purity?: number | null;
         };
         /** FoodIngredientAssessment */
@@ -1660,8 +1847,27 @@ export interface components {
             aromatic_fraction: number;
             /** Available Mass Mg */
             available_mass_mg: number | null;
+            /**
+             * Cost
+             * @description Cost of protein, enzyme, processing, purification and drying, the total, and the cost per g of purified ingredient and per g of recovered peptide; each {value, basis}, null while an input is missing.
+             */
+            cost: {
+                [key: string]: unknown;
+            };
             /** Cysteine Count */
             cysteine_count: number;
+            /**
+             * Gravy
+             * @description Kyte-Doolittle hydrophobicity: the mean over the residues.
+             */
+            gravy: number;
+            /**
+             * Ingredient Types
+             * @description Intact protein and purified peptide side by side (not ranked): production route, peptide fraction, yield fraction, cost per g of ingredient and of peptide, and the run's assay results for that material.
+             */
+            ingredient_types: {
+                [key: string]: unknown;
+            }[];
             /**
              * Internal Cleavage Sites
              * @description Every cut inside the peptide by the end of the route: position in the peptide, residue and the enzymes.
@@ -1672,8 +1878,15 @@ export interface components {
             /** Length */
             length: number;
             /**
+             * Mass Balance
+             * @description Released, recovered and final ingredient mass (mg) from the selected pathway's theoretical yield and the production inputs; each figure is {value, basis}, value null when unknown. basis: THEORETICAL, ASSUMED, MEASURED or MEASURED_INPUTS (measured inputs on the theoretical yield).
+             */
+            mass_balance: {
+                [key: string]: unknown;
+            };
+            /**
              * Max Yield Mg
-             * @description Copies in the protein x peptide mass / protein mass x available mass, assuming complete release; null without an available mass.
+             * @description Of the selected pathway (the one with the highest yield): copies it releases intact x peptide mass / protein mass x available mass; 0 when no pathway releases the peptide intact; null without an available mass.
              */
             max_yield_mg: number | null;
             /** Monoisotopic Mass */
@@ -1684,11 +1897,18 @@ export interface components {
             mz_plus2: number;
             /** Net Charge Ph7 4 */
             net_charge_ph7_4: number;
+            /**
+             * Pathway Yields
+             * @description The yield of each pathway on its own, in the order of the settings: pathway, intact_copies (places where that pathway alone releases the peptide intact), max_yield and yield_fraction.
+             */
+            pathway_yields: {
+                [key: string]: unknown;
+            }[];
             /** Peptide Id */
             peptide_id: string;
             /**
              * Production Route
-             * @description The best release route of the settings (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).
+             * @description The best release route of the settings: the first intact place of the selected pathway, or when no pathway releases it intact the best verdict (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).
              */
             production_route: {
                 [key: string]: unknown;
@@ -1711,7 +1931,7 @@ export interface components {
             status: "ASSUMPTION";
             /**
              * Yield Fraction
-             * @description The share of the protein mass that can become the peptide.
+             * @description The share of the protein mass that can become the peptide, for the selected pathway and counting only the copies it releases intact.
              */
             yield_fraction: number;
         };
@@ -1724,11 +1944,16 @@ export interface components {
             available_mass_mg?: number | null;
             /** Max Missed Cleavages */
             max_missed_cleavages?: number | null;
-            /** Pathways */
+            /**
+             * Pathways
+             * @description Pathway ids; Module D also offers thermolysin_only, which the digestion module does not have.
+             */
             pathways?: string[] | null;
+            /** @description Release efficiency, recovery, purity and prices for the mass balance, cost and ingredient type comparison. */
+            production?: components["schemas"]["FoodProductionInputs"] | null;
             /**
              * Proteases
-             * @description Digestion settings, as for the digestion route; the run's default pathways when omitted. Not together with pathways.
+             * @description Digestion settings, as for the digestion route; Module D's default pathways when omitted. Not together with pathways.
              */
             proteases?: ("pepsin" | "trypsin" | "chymotrypsin")[] | null;
             /**
@@ -1854,6 +2079,39 @@ export interface components {
              * @enum {string}
              */
             status: "exact_sequence" | "accession_sequence_differs" | "not_in_library";
+        };
+        /**
+         * FoodProductionInputs
+         * @description Optional production figures. Whatever is left out makes the figures that need it null (unknown).
+         */
+        FoodProductionInputs: {
+            /** @description Per batch. */
+            drying_cost?: components["schemas"]["FoodQuantity"] | null;
+            enzyme_price_per_g?: components["schemas"]["FoodQuantity"] | null;
+            /** @description g of enzyme per g of protein. */
+            enzyme_to_substrate_ratio?: components["schemas"]["FoodQuantity"] | null;
+            /** @description Per batch (the available protein mass). */
+            processing_cost?: components["schemas"]["FoodQuantity"] | null;
+            protein_price_per_g?: components["schemas"]["FoodQuantity"] | null;
+            /** @description Per batch. */
+            purification_cost?: components["schemas"]["FoodQuantity"] | null;
+            /** @description Fraction (0 to 1) of the released peptide that survives purification. */
+            purification_recovery?: components["schemas"]["FoodQuantity"] | null;
+            /** @description Mass fraction (above 0, up to 1) of peptide in the purified ingredient. */
+            purity?: components["schemas"]["FoodQuantity"] | null;
+            /** @description Fraction (0 to 1) of the theoretical yield that is released. */
+            release_efficiency?: components["schemas"]["FoodQuantity"] | null;
+        };
+        /** FoodQuantity */
+        FoodQuantity: {
+            /**
+             * Basis
+             * @description Whether the number is an assumption or an experimental measurement.
+             * @enum {string}
+             */
+            basis: "ASSUMED" | "MEASURED";
+            /** Value */
+            value: number;
         };
         /** FoodRankedPeptide */
         FoodRankedPeptide: {
@@ -2050,6 +2308,26 @@ export interface components {
              */
             proteins?: components["schemas"]["FoodRunProtein"][];
         };
+        /** FoodValidationApprovalSaved */
+        FoodValidationApprovalSaved: {
+            /** @description The stored decision, with its id and the time the server recorded it. */
+            record: components["schemas"]["ValidationApproval"];
+        };
+        /** FoodValidationApprovalsResponse */
+        FoodValidationApprovalsResponse: {
+            /** Job Id */
+            job_id: string;
+            /**
+             * Peptide Id
+             * @description The peptide the list is limited to; null for every peptide of the run.
+             */
+            peptide_id?: string | null;
+            /**
+             * Validation Approvals
+             * @description In the order saved.
+             */
+            validation_approvals?: components["schemas"]["ValidationApproval"][];
+        };
         /** FormulationBeverage */
         FormulationBeverage: {
             /** Volume Ml */
@@ -2063,6 +2341,34 @@ export interface components {
             capsule_volume_ml?: number | null;
             /** Loading Pct */
             loading_pct?: number | null;
+        };
+        /** FormulationExperimentalAssessment */
+        FormulationExperimentalAssessment: {
+            /**
+             * Attribute
+             * @enum {string}
+             */
+            attribute: "thermal_stability" | "excipient_compatibility" | "shelf_life" | "moisture_stability" | "ph_stability" | "processing_compatibility";
+            /**
+             * Format
+             * @description The format it was tested in; absent: it counts for all four.
+             */
+            format?: ("Tablet" | "Capsule" | "Powder" | "Drink") | null;
+            /**
+             * Is Test Data
+             * @description No default, as in Module E: test data is never used.
+             */
+            is_test_data: boolean;
+            /**
+             * Outcome
+             * @description The result in the user's own words; shown in the comparison matrix as entered.
+             */
+            outcome: string;
+            /**
+             * Qc
+             * @enum {string}
+             */
+            qc: "Pending" | "Pass" | "Fail";
         };
         /** FormulationMeasurement */
         FormulationMeasurement: {
@@ -2355,6 +2661,18 @@ export interface components {
             };
             /** Total */
             total: number;
+        };
+        /**
+         * Measurement
+         * @description One raw reading. Technical replicates of the same biological replicate share its `biological_replicate_id`: they are not independent observations.
+         */
+        Measurement: {
+            /** Biological Replicate Id */
+            biological_replicate_id: string;
+            /** Technical Replicate Id */
+            technical_replicate_id?: string | null;
+            /** Value */
+            value: number;
         };
         /**
          * MetabolicBrief
@@ -3845,12 +4163,63 @@ export interface components {
              */
             rejected_difficulty_classes: string[];
         };
+        /** ValidationApproval */
+        ValidationApproval: {
+            /**
+             * Assay Result Ids
+             * @description The stored results of this peptide and material the decision rests on: real data (not test data) with QC Pass.
+             */
+            assay_result_ids: string[];
+            /** Comment */
+            comment?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "Approved" | "Not approved";
+            /** Id */
+            id: string;
+            /**
+             * Material
+             * @constant
+             */
+            material: "Purified peptide";
+            /** Material Batch Id */
+            material_batch_id?: string | null;
+            /** Peptide Id */
+            peptide_id: string;
+            /** Recorded At */
+            recorded_at: string;
+            /** Reviewer */
+            reviewer: string;
+        };
+        /**
+         * ValidationApprovalInput
+         * @description A reviewer's decision on the biological validation of one peptide as one material, grounded in stored assay results. The latest decision for a peptide and material stands; no other module uses it for now.
+         */
+        ValidationApprovalInput: {
+            /**
+             * Assay Result Ids
+             * @description The stored results of this peptide and material the decision rests on: real data (not test data) with QC Pass.
+             */
+            assay_result_ids: string[];
+            /** Comment */
+            comment?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "Approved" | "Not approved";
+            /**
+             * Material
+             * @constant
+             */
+            material: "Purified peptide";
+            /** Reviewer */
+            reviewer: string;
+        };
         /** ValidationError */
         ValidationError: {
-            /** Context */
-            ctx?: Record<string, never>;
-            /** Input */
-            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */
@@ -4233,6 +4602,42 @@ export interface operations {
             };
         };
     };
+    post_food_validation_approval_api_v1_jobs_food__job_id__candidates__peptide_id__validation_approvals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                peptide_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidationApprovalInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodValidationApprovalSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_food_dossier_api_v1_jobs_food__job_id__dossiers__peptide_id__get: {
         parameters: {
             query?: {
@@ -4476,6 +4881,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_validation_approvals_api_v1_jobs_food__job_id__validation_approvals_get: {
+        parameters: {
+            query?: {
+                peptide_id?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodValidationApprovalsResponse"];
                 };
             };
             /** @description Validation Error */

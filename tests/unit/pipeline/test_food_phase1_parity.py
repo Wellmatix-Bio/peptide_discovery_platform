@@ -74,7 +74,8 @@ def test_physchem_and_liabilities_match_phase_1():
             assert same(row[k], got[k]), (row["sequence"], k, row[k], got[k])
         # Phase 1 overwrote `developability` with the combined model score for peptides that reached the model stage; the rule score is kept apart.
         assert same(row["developability_rule"], got["developability"]), (row["sequence"], row["developability_rule"], got["developability"])
-        assert screening.exclusion_reason(row["sequence"]) == ""
+        # The minimum length rose from 4 to 5 after Phase 1 (the aggregation model needs 5 residues), so a 4-residue sample row is now excluded as too short.
+        assert screening.exclusion_reason(row["sequence"]) == ("too_short" if len(row["sequence"]) < settings.MIN_LENGTH else "")
 
 
 def test_evidence_lookup_matches_phase_1():
@@ -166,7 +167,7 @@ def test_the_biology_shortlist_rule_changed_on_purpose_so_it_no_longer_equals_ph
     assert len({g["parent_family"] for g in got}) == len(got) and sum(g["origin_type"] == "SYNTHETIC_DESIGN" for g in got) <= settings.SHORTLIST_MAX_SYNTHETIC
     for g in got:
         r = by_id[g["peptide_id"]]
-        assert (r["evidence_type"] in settings.SHORTLIST_EVIDENCE and r["evidence_direction"] in ("positive", "mixed") or r["origin_type"] != "SYNTHETIC_DESIGN" and r["evidence_type"] in settings.SHORTLIST_EVIDENCE_DIGESTED and r["evidence_direction"] == "positive") and not shortlist.unfavourable_calls(r)
+        assert (r["evidence_type"] in settings.SHORTLIST_EVIDENCE and r["evidence_direction"] in ("positive", "mixed") or r["origin_type"] != "SYNTHETIC_DESIGN" and r["evidence_type"] in settings.SHORTLIST_EVIDENCE_DIGESTED and (r["evidence_direction"] == "positive" or shortlist.majority_positive(r))) and not shortlist.unfavourable_calls(r)
     reasons = {d["peptide_id"]: d for d in shortlist.shortlist_decisions(rows)}  # a peptide the rule left off has a stated reason
     assert all(d["reason"] for d in reasons.values()) and {g["peptide_id"] for g in got} == {i for i, d in reasons.items() if d["shortlisted"]}
 

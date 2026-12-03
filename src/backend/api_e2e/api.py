@@ -46,8 +46,8 @@ from schemas.e2e_config import validate_job_config
 from food.pipeline.run_config import FOOD_REQUIRED_WEIGHT_FILES, FoodRunConfig
 from food.shared.dossier import (FoodDossier, ReviewRecord, ReviewRequest, build_dossier, dossier_html, experiment_sheet_csv, gate_summary, latest, new_record, parse_log, ranking_summary)
 from food.shared.dossier_pdf import dossier_pdf
-from food.e_validation.stage import ConcurrentUpdate, UnknownPeptide, add_assay_result, assay_results
-from food.shared.entities import AssayResult, AssayResultInput
+from food.e_validation.stage import ConcurrentUpdate, InvalidApproval, UnknownPeptide, add_assay_result, add_validation_approval, assay_results, validation_approvals
+from food.shared.entities import AssayResult, AssayResultInput, ValidationApproval, ValidationApprovalInput
 from food.shared.protein_facts import load_protein_facts, parent_summary, restore_parent_facts
 from food.shared.run_store import restore_candidate_entities
 from schemas.immuno_config import CYTOKINE_MODELS, DEFAULT_BATCH_SIZE, IMMUNO_MAX_PEPTIDES, REQUIRED_WEIGHT_FILES, ImmunoRunConfig
@@ -1372,12 +1372,33 @@ def _food_run_proteins(job_id: str) -> list:
     return substrates
 
 
-class FoodIngredientRequest(BaseModel):
+class FoodQuantity(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    protein_id: str = Field(min_length=1, description="The protein of the run to make the peptide from: one of the peptide's parents (GET /api/v1/jobs/food/{job_id}/proteins).")
-    available_mass_mg: float | None = Field(default=None, ge=0, description="Mass of that protein available, in mg. Optional: without it the maximum yield is null and only the yield fraction is given.")
-    proteases: list[Literal["pepsin", "trypsin", "chymotrypsin"]] | None = Field(default=None, min_length=1, description="Digestion settings, as for the digestion route; the run's default pathways when omitted. Not together with pathways.")
-    pathways: list[str] | None = Field(default=None, min_length=1)
+    value: float = Field(ge=0)
+    basis: Literal["ASSUMED", "MEASURED"] = Field(description="Whether the number is an assumption or an experimental measurement.")
+
+
+class FoodProductionInputs(BaseModel):
+    """Optional production figures. Whatever is left out makes the figures that need it null (unknown)."""
+
+    model_config = ConfigDict(extra="forbid")
+    release_efficiency: FoodQuantity | None = Field(default=None, description="Fraction (0 to 1) of the theoretical yield that is released.")
+    purification_recovery: FoodQuantity | None = Field(default=None, description="Fraction (0 to 1) of the released peptide that survives purification.")
+    purity: FoodQuantity | None = Field(default=None, description="Mass fraction (above 0, up to 1) of peptide in the purified ingredient.")
+    # MARK: HYDROLYSATE
+    # processing_drying_recovery: FoodQuantity | None = Field(default=None, description="Fraction (0 to 1) of the protein mass that ends up as dried hydrolysate; lost material takes its peptide with it in proportion.")
+    protein_price_per_g: FoodQuantity | None = None
+    enzyme_price_per_g: FoodQuantity | None = None
+    enzyme_to_substrate_ratio: FoodQuantity | None = Field(default=None, description="g of enzyme per g of protein.")
+    processing_cost: FoodQuantity | None = Field(default=None, description="Per batch (the available protein mass).")
+    purification_cost: FoodQuantity | None = Field(default=None, description="Per batch.")
+    drying_cost: FoodQuantity | None = Field(default=None, description="Per batch.")
+
+
+class _DigestionOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    proteases: list[Literal["pepsin", "trypsin", "chymotrypsin"]] | None = Field(default=None, min_length=1, description="Digestion settings, as for the digestion route; Module D's default pathways when omitted. Not together with pathways.")
+    pathways: list[str] | None = Field(default=None, min_length=1, description="Pathway ids; Module D also offers thermolysin_only, which the digestion module does not have.")
     max_missed_cleavages: int | None = Field(default=None, ge=0, le=4)
 
     @model_validator(mode="after")
@@ -1387,20 +1408,34 @@ class FoodIngredientRequest(BaseModel):
         return self
 
 
+class FoodIngredientRequest(_DigestionOptions):
+    protein_id: str = Field(min_length=1, description="The protein of the run to make the peptide from: one of the peptide's parents (GET /api/v1/jobs/food/{job_id}/proteins).")
+    available_mass_mg: float | None = Field(default=None, ge=0, description="Mass of that protein available, in mg. Optional: without it the maximum yield is null and only the yield fraction is given.")
+    production: FoodProductionInputs | None = Field(default=None, description="Release efficiency, recovery, purity and prices for the mass balance, cost and ingredient type comparison.")
+
+
 class FoodIngredientAssessment(BaseModel):
     status: Literal["ASSUMPTION"] = Field(default="ASSUMPTION", description="Theoretical figures: a prediction until a pilot batch verifies them, never a measurement.")
     peptide_id: str
     sequence: str
     protein_id: str
     available_mass_mg: float | None
-    max_yield_mg: float | None = Field(description="Copies in the protein x peptide mass / protein mass x available mass, assuming complete release; null without an available mass.")
-    yield_fraction: float = Field(description="The share of the protein mass that can become the peptide.")
-    production_route: dict = Field(description="The best release route of the settings (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).")
+    max_yield_mg: float | None = Field(description="Of the selected pathway (the one with the highest yield): copies it releases intact x peptide mass / protein mass x available mass; 0 when no pathway releases the peptide intact; null without an available mass.")
+    yield_fraction: float = Field(description="The share of the protein mass that can become the peptide, for the selected pathway and counting only the copies it releases intact.")
+    pathway_yields: list[dict] = Field(description="The yield of each pathway on its own, in the order of the settings: pathway, intact_copies (places where that pathway alone releases the peptide intact), max_yield and yield_fraction.")
+    mass_balance: dict = Field(description="Released, recovered and final ingredient mass (mg) from the selected pathway's theoretical yield and the production inputs; each figure is {value, basis}, value null when unknown. basis: THEORETICAL, ASSUMED, MEASURED or MEASURED_INPUTS (measured inputs on the theoretical yield).")
+    cost: dict = Field(description="Cost of protein, enzyme, processing, purification and drying, the total, and the cost per g of purified ingredient and per g of recovered peptide; each {value, basis}, null while an input is missing.")
+    # MARK: HYDROLYSATE
+    # hydrolysate_mass_balance: dict = Field(description="The standardized hydrolysate (digested and dried, not purified): the theoretical yield, the released peptide, the dried hydrolysate mass (the protein mass x the processing and drying recovery), the peptide in it and its mass fraction (the yield fraction x the release efficiency); each {value, basis}, null while an input is missing.")
+    # hydrolysate_cost: dict = Field(description="The hydrolysate's cost of protein, enzyme, processing and drying (no purification), the total, and the cost per g of dried hydrolysate and per g of the peptide in it; each {value, basis}, null while an input is missing.")
+    ingredient_types: list[dict] = Field(description="Intact protein and purified peptide side by side (not ranked): production route, peptide fraction, yield fraction, cost per g of ingredient and of peptide, and the run's assay results for that material.")
+    production_route: dict = Field(description="The best release route of the settings: the first intact place of the selected pathway, or when no pathway releases it intact the best verdict (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).")
     release_verdict: str = Field(description="intact, needs_missed_cleavages, destroyed_in_later_stage or not_released.")
     internal_cleavage_sites: list[dict] = Field(description="Every cut inside the peptide by the end of the route: position in the peptide, residue and the enzymes.")
     length: int
     monoisotopic_mass: float
     net_charge_ph7_4: float
+    gravy: float = Field(description="Kyte-Doolittle hydrophobicity: the mean over the residues.")
     aromatic_fraction: float
     cysteine_count: int
     mz_plus1: float
@@ -1414,7 +1449,10 @@ def post_food_ingredient_assessment(job_id: str, peptide_id: str, request: FoodI
     one of the run's or does not contain the peptide, or for settings the digestion engine refuses."""
     from dataclasses import asdict
 
-    from food.d_production.stage import assess_ingredient  # imported here: it needs Biopython, and the API starts without it
+    # MARK: HYDROLYSATE
+    # from food.d_production.ingredient import ProductionInputs, Quantity, hydrolysate_balance, hydrolysate_cost, ingredient_types, mass_balance, production_cost
+    from food.d_production.ingredient import ProductionInputs, Quantity, ingredient_types, mass_balance, production_cost
+    from food.d_production.stage import PRODUCTION_SETTINGS, assess_ingredient  # imported here: it needs Biopython, and the API starts without it
 
     _, run_dir = _finished_food_run(job_id)
     candidate = next((c for c in _food_ranked_candidates(run_dir) if c["id"] == peptide_id), None)
@@ -1426,14 +1464,24 @@ def post_food_ingredient_assessment(job_id: str, peptide_id: str, request: FoodI
     if protein is None:
         raise HTTPException(422, f"{request.protein_id} is not a protein of this run")
     try:
-        settings = with_options(DIGESTION_DEFAULT_SETTINGS, request.proteases, request.pathways, request.max_missed_cleavages)
+        settings = with_options(PRODUCTION_SETTINGS, request.proteases, request.pathways, request.max_missed_cleavages)
         a = assess_ingredient(candidate["sequence"], protein.sequence, request.available_mass_mg, settings)
+        given = request.production.model_dump(exclude_none=True) if request.production else {}
+        inputs = ProductionInputs(**{k: Quantity(**v) for k, v in given.items()})
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    balance = mass_balance(a, inputs)
+    cost = production_cost(a, inputs, balance)
+    # MARK: HYDROLYSATE
+    # h_balance = hydrolysate_balance(a, inputs, balance)
+    types = ingredient_types(a, protein.sequence, candidate["sequence"], peptide_id, inputs, balance, cost, assay_results(run_dir, peptide_id))
     return FoodIngredientAssessment(
+        # MARK: HYDROLYSATE
+        # mass_balance=asdict(balance), cost=asdict(cost), hydrolysate_mass_balance=asdict(h_balance), hydrolysate_cost=asdict(hydrolysate_cost(cost, h_balance)), ingredient_types=[asdict(t) for t in types],
+        mass_balance=asdict(balance), cost=asdict(cost), ingredient_types=[asdict(t) for t in types],
         peptide_id=peptide_id, sequence=candidate["sequence"], protein_id=protein.substrate_id, available_mass_mg=a.available_mass, max_yield_mg=a.max_yield, yield_fraction=a.yield_fraction,
-        production_route=asdict(a.production_route), release_verdict=a.release_verdict, internal_cleavage_sites=[asdict(c) for c in a.internal_cleavage_sites], length=a.length,
-        monoisotopic_mass=a.monoisotopic_mass, net_charge_ph7_4=a.net_charge_ph7_4, aromatic_fraction=a.aromatic_fraction, cysteine_count=a.cysteine_count, mz_plus1=a.mz_plus1, mz_plus2=a.mz_plus2)
+        pathway_yields=[asdict(y) for y in a.pathway_yields], production_route=asdict(a.production_route), release_verdict=a.release_verdict, internal_cleavage_sites=[asdict(c) for c in a.internal_cleavage_sites], length=a.length,
+        monoisotopic_mass=a.monoisotopic_mass, net_charge_ph7_4=a.net_charge_ph7_4, gravy=a.gravy, aromatic_fraction=a.aromatic_fraction, cysteine_count=a.cysteine_count, mz_plus1=a.mz_plus1, mz_plus2=a.mz_plus2)
 
 
 class _FormulationInput(BaseModel):
@@ -1473,31 +1521,50 @@ class FormulationParameters(_FormulationInput):
 
 class FormulationMeasurement(_FormulationInput):
     solubility_mg_per_ml: float | None = Field(default=None, description="A measured solubility; it is used only at exactly the formulation's pH and temperature.")
+    # MARK: HYDROLYSATE
+    # peptide_content_pct: float | None = Field(default=None, description="A hydrolysate's measured content of the candidate peptide, as a percent of the hydrolysate's mass (from LC-MS/MS); it replaces the theoretical maximum.")
     ph: float | None = None
     temperature_c: float | None = None
 
 
+class FormulationExperimentalAssessment(_FormulationInput):
+    attribute: Literal["thermal_stability", "excipient_compatibility", "shelf_life", "moisture_stability", "ph_stability", "processing_compatibility"]
+    outcome: str = Field(min_length=1, description="The result in the user's own words; shown in the comparison matrix as entered.")
+    qc: Literal["Pending", "Pass", "Fail"]
+    is_test_data: bool = Field(description="No default, as in Module E: test data is never used.")
+    format: Literal["Tablet", "Capsule", "Powder", "Drink"] | None = Field(default=None, description="The format it was tested in; absent: it counts for all four.")
+
+
+# MARK: HYDROLYSATE
+# class FoodFormulationRequest(_FormulationInput, _DigestionOptions):
 class FoodFormulationRequest(_FormulationInput):
-    material_type: Literal["purified_peptide", "hydrolysate"] | None = None
+    # MARK: HYDROLYSATE
+    # material_type: Literal["purified_peptide", "hydrolysate"] | None = None
+    material_type: Literal["purified_peptide"] | None = None
+    # MARK: HYDROLYSATE
+    # release_efficiency: FoodQuantity | None = Field(default=None, description="A hydrolysate with `protein_id`: the fraction (0 to 1) of the theoretical yield that is released. The peptide content is the selected pathway's yield fraction x this; without it the calculated content is unknown. The digestion settings (`proteases`, `pathways`, `max_missed_cleavages`) are those of the ingredient assessment.")
+    # protein_id: str | None = Field(default=None, description="A hydrolysate: the run's protein it is made from. With it and `release_efficiency` the peptide content is calculated by Module D (yield x release efficiency); without it and without a measured content, the peptide delivery is MISSING_INPUT.")
     dose_mg: float | None = Field(default=None, description="The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).")
     n_terminus: Literal["FREE", "ACETYLATED", "FORMYLATED", "PYROGLUTAMATE"] | None = Field(default=None, description="Free when omitted; the assessment says so.")
     c_terminus: Literal["FREE", "AMIDATED", "METHYL_ESTER"] | None = None
-    purity: float | None = None
+    purity: float | None = Field(default=None, description="A purified peptide's purity: the fraction (above 0, up to 1) of the ingredient that is the target peptide. The target peptide dose is the ingredient dose x purity.")
     composition: str | None = None
     formulation_parameters: FormulationParameters = Field(default_factory=FormulationParameters)
     experimental_measurements: FormulationMeasurement | None = None
+    experimental_assessments: list[FormulationExperimentalAssessment] = Field(default_factory=list, description="Experimental results for the comparison matrix's stability, compatibility and processing rows. Only real data with QC Pass is used; the last one per attribute and format stands.")
 
 
 class FoodFormulationAssessment(BaseModel):
     peptide_id: str
-    assessment: dict = Field(description="One entry per calculation (loading, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`) or INVALID_INPUT (with `error`), and the `status` map of all of them.")
+    assessment: dict = Field(description="One entry per calculation (loading, peptide_delivery, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`), INVALID_INPUT (with `error`), and the `status` map of all of them; peptide_delivery is the target peptide delivered per serving (the dose x the purity).")
 
 
 @app.post("/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/formulation-assessment", response_model=FoodFormulationAssessment)
 def post_food_formulation_assessment(job_id: str, peptide_id: str, request: FoodFormulationRequest):
     """Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration
     and solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input
-    stops only the calculations that need it, and a value F refuses marks only its own section. Biological evidence is not used. 404 for an unknown run or peptide."""
+    stops only the calculations that need it, and a value F refuses marks only its own section.
+    `comparison_matrix` lists tablet, capsule, powder and drink side by side. 404 for an unknown run or peptide."""
     from food.f_formulation.stage import assess_formulation  # imported here: it needs Biopython, and the API starts without it
 
     _, run_dir = _finished_food_run(job_id)
@@ -1507,9 +1574,31 @@ def post_food_formulation_assessment(job_id: str, peptide_id: str, request: Food
     predictions = candidate.get("predictions") or {}
     ingredient = {"id": peptide_id, "sequence": candidate["sequence"], "material_type": request.material_type, "n_terminus": request.n_terminus, "c_terminus": request.c_terminus,
                   "purity": request.purity, "composition": request.composition}
+    # MARK: HYDROLYSATE
+    # if request.material_type == "hydrolysate":
+    #     if request.protein_id is not None:
+    #         if candidate["origin_type"] == "SYNTHETIC_DESIGN":
+    #             raise HTTPException(422, "A designed peptide is in no food protein, so it has no theoretical content in a hydrolysate")
+    #         from food.d_production.ingredient import Quantity, hydrolysate_peptide_fraction  # imported here: Module D needs Biopython, and the API starts without it
+    #         from food.d_production.stage import PRODUCTION_SETTINGS, assess_ingredient
+    #
+    #         protein = next((s for s in _food_run_proteins(job_id) if s.substrate_id == request.protein_id), None)
+    #         if protein is None:
+    #             raise HTTPException(422, f"{request.protein_id} is not a protein of this run")
+    #         try:
+    #             settings = with_options(PRODUCTION_SETTINGS, request.proteases, request.pathways, request.max_missed_cleavages)
+    #             content = hydrolysate_peptide_fraction(assess_ingredient(candidate["sequence"], protein.sequence, None, settings),
+    #                                                    Quantity(**request.release_efficiency.model_dump()) if request.release_efficiency else None)
+    #         except ValueError as exc:
+    #             raise HTTPException(422, str(exc)) from exc
+    #         if content.value is not None:
+    #             ingredient["calculated_peptide_content"] = {"pct": content.value * 100, "basis": content.basis}
+    #     elif request.release_efficiency or request.proteases or request.pathways or request.max_missed_cleavages is not None:
+    #         raise HTTPException(422, "release_efficiency and the digestion settings need a protein_id")
     measurements = request.experimental_measurements.model_dump(exclude_none=True) if request.experimental_measurements else None
     assessment = assess_formulation(ingredient, request.dose_mg, request.formulation_parameters.model_dump(exclude_none=True),
-                                    {**(predictions.get("models") or {}), "protease_susceptibility": predictions.get("cleavage") or {}}, measurements, None)
+                                    {**(predictions.get("models") or {}), "protease_susceptibility": predictions.get("cleavage") or {}}, measurements,
+                                    [a.model_dump(mode="json") for a in request.experimental_assessments])
     return FoodFormulationAssessment(peptide_id=peptide_id, assessment=assessment)
 
 
@@ -1674,6 +1763,41 @@ def post_food_assay_result(job_id: str, peptide_id: str, request: AssayResultInp
         raise HTTPException(404, f"{peptide_id} is not among the ranked peptides of this run")
     except ConcurrentUpdate as exc:
         raise HTTPException(409, str(exc))
+
+
+class FoodValidationApprovalSaved(BaseModel):
+    record: ValidationApproval = Field(description="The stored decision, with its id and the time the server recorded it.")
+
+
+class FoodValidationApprovalsResponse(BaseModel):
+    job_id: str
+    peptide_id: str | None = Field(default=None, description="The peptide the list is limited to; null for every peptide of the run.")
+    validation_approvals: list[ValidationApproval] = Field(default_factory=list, description="In the order saved.")
+
+
+@app.post("/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/validation-approvals", response_model=FoodValidationApprovalSaved, status_code=201)
+def post_food_validation_approval(job_id: str, peptide_id: str, request: ValidationApprovalInput):
+    """Record a reviewer's biological validation decision (`Approved` or `Not approved`) for a ranked peptide as one material, citing the stored assay results it rests on (real data with QC Pass, of
+    this peptide and material). The latest decision for a peptide, material and batch stands; Module F does not use it. 404 when the run is unknown or
+    unfinished or the peptide is not ranked in it; 422 for a cited result that does not qualify; 409 when the file kept changing while saving."""
+    _, run_dir = _finished_food_run(job_id)
+    try:
+        return FoodValidationApprovalSaved(record=add_validation_approval(run_dir, peptide_id, request))
+    except FileNotFoundError:
+        raise HTTPException(404, "Job reported success but the ranked candidates are missing")
+    except UnknownPeptide:
+        raise HTTPException(404, f"{peptide_id} is not among the ranked peptides of this run")
+    except InvalidApproval as exc:
+        raise HTTPException(422, str(exc))
+    except ConcurrentUpdate as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/validation-approvals", response_model=FoodValidationApprovalsResponse)
+def get_food_validation_approvals(job_id: str, peptide_id: str | None = None):
+    """The biological validation decisions stored for the run, or for one peptide when `peptide_id` is given, in the order saved; empty before any is saved."""
+    name, run_dir = _finished_food_run(job_id)
+    return FoodValidationApprovalsResponse(job_id=name, peptide_id=peptide_id, validation_approvals=validation_approvals(run_dir, peptide_id))
 
 
 @app.get("/api/v1/jobs/food/{job_id:path}/assay-results", response_model=FoodAssayResultsResponse)

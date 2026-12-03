@@ -101,12 +101,15 @@ class EvidenceLookup:
             return out
         best = {"positive": (0.0, None), "negative": (0.0, None)}      # per side: (similarity, evidence row)
         top = (0.0, None, False, False)                               # overall nearest: (sim, row, contains, reference sits inside the candidate)
+        near = {"positive": 0, "negative": 0, "mixed": 0}             # evidence peptides at or above NEAR_THRESHOLD, by reported effect
         for e in self.fuzzy:
             r = e["sequence"]
             reference_inside = r in seq
             contains = reference_inside or seq in r
             sim = 1.0 if contains else self.al.score(seq, r) / min(self._selfscore(seq), self._selfscore(r))
             sim = min(sim, 1.0)
+            if sim >= settings.NEAR_THRESHOLD:
+                near[e["direction"]] += 1
             if e["direction"] in ("positive", "mixed") and sim > best["positive"][0]:
                 best["positive"] = (sim, e)
             if e["direction"] in ("negative", "mixed") and sim > best["negative"][0]:
@@ -122,7 +125,8 @@ class EvidenceLookup:
         out.update(nearest_positive=best["positive"][1]["sequence"] if best["positive"][1] else "",
                    nearest_positive_sim=round(best["positive"][0], 3),
                    nearest_negative=best["negative"][1]["sequence"] if best["negative"][1] else "",
-                   nearest_negative_sim=round(best["negative"][0], 3))
+                   nearest_negative_sim=round(best["negative"][0], 3),
+                   near_positive_count=near["positive"], near_negative_count=near["negative"], near_mixed_count=near["mixed"])
         out["evidence_grade"] = "none" if match == "none" else f"{match}_{out['evidence_direction']}"
         out["evidence_type"] = ("NO_EVIDENCE" if match == "none" else "SEQUENCE_SIMILARITY" if match == "near"
                                 else "CONTAINS_REFERENCE" if reference_inside else "CONTAINED_IN_REFERENCE")

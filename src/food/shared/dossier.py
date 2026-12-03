@@ -190,13 +190,15 @@ def _comparison_materials(candidate: dict, screening: dict, generation: dict, co
     """What to compare the candidate with, all identified from the run: the parent proteins, the hydrolysates those proteins and the pathways of the run define, and reference peptides."""
     parents = candidate.get("parents") or []
     proteins: dict[str, dict] = {}
-    hydrolysates: dict[tuple, dict] = {}
+    # MARK: HYDROLYSATE
+    # hydrolysates: dict[tuple, dict] = {}
     for p in parents:
         proteins.setdefault(p.get("protein_id"), {"protein_id": p.get("protein_id"), "accession": p.get("accession"), "food_source": p.get("food_source"),
                                                   "allergen_source": p.get("allergen_source"), "protein_n_terminus": p.get("protein_n_terminus"), "protein_c_terminus": p.get("protein_c_terminus"), "residues_in_uniprot_entry": f"{p.get('start_in_precursor')}-{p.get('end_in_precursor')}"})
-        if p.get("pathway"):
-            hydrolysates.setdefault((p.get("protein_id"), p["pathway"]), {"parent_protein": p.get("protein_id"), "food_source": p.get("food_source"), "pathway": p["pathway"],
-                                                                         "stages": _pathway_stages(p["pathway"])})
+        # MARK: HYDROLYSATE
+        # if p.get("pathway"):
+        #     hydrolysates.setdefault((p.get("protein_id"), p["pathway"]), {"parent_protein": p.get("protein_id"), "food_source": p.get("food_source"), "pathway": p["pathway"],
+        #                                                                  "stages": _pathway_stages(p["pathway"])})
     references: list[dict] = []
     if generation.get("template_sequence"):
         references.append({"role": "template fragment", "sequence": generation["template_sequence"], "source": "the digestion fragment this design was edited from"})
@@ -208,8 +210,10 @@ def _comparison_materials(candidate: dict, screening: dict, generation: dict, co
         if screening.get(key):
             references.append({"role": label, "sequence": screening[key], "similarity": screening.get(sim_key)})
     references += [{"role": c.get("role"), "sequence": c.get("sequence"), "source": c.get("study") or None} for c in controls]
-    return {"parent_proteins": list(proteins.values()), "hydrolysates": list(hydrolysates.values()), "reference_peptides": references,
-            "note": "Hydrolysates are defined by the parent protein and the digestion pathway of this run. They are materials to prepare, not existing records."}
+    # MARK: HYDROLYSATE
+    # return {"parent_proteins": list(proteins.values()), "hydrolysates": list(hydrolysates.values()), "reference_peptides": references,
+    #         "note": "Hydrolysates are defined by the parent protein and the digestion pathway of this run. They are materials to prepare, not existing records."}
+    return {"parent_proteins": list(proteins.values()), "reference_peptides": references}
 
 
 def _safety_screening(models: dict, screening: dict, ranking: dict, sequence: str = "") -> dict:
@@ -440,6 +444,8 @@ def dossier_html(d: FoodDossier) -> str:
     plan = "".join(f"<tr><th>{e(k)}</th><td>to be set by the biology lead</td></tr>" for k in d.assay_plan.get("set_by_biology_lead", {}))
     refs = "".join(f"<tr><td>{e(str(r.get('role')))}</td><td>{e(str(r.get('sequence')))}</td><td>{e(str(r.get('source') or r.get('similarity') or ''))}</td></tr>" for r in cmp_.get("reference_peptides", []))
     review = d.review
+    # MARK: HYDROLYSATE (the "Hydrolysates to prepare" row of the Comparison materials table below is switched off; it was:)
+    #   ("Hydrolysates to prepare", [f"{h.get('parent_protein')} by {h.get('pathway')}" for h in cmp_.get("hydrolysates", [])]),
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dossier {e(d.sequence)}</title>
 <style>body{{font:14px/1.5 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#182638}}table{{border-collapse:collapse;width:100%;margin:.5rem 0 1.2rem}}
 th,td{{border:1px solid #dce4ee;padding:6px 9px;text-align:left;vertical-align:top}}th{{background:#f2f6fa;white-space:nowrap}}.banner{{background:#fff3df;border-left:4px solid #a35a00;padding:.6rem 1rem}}
@@ -469,7 +475,7 @@ th,td{{border:1px solid #dce4ee;padding:6px 9px;text-align:left;vertical-align:t
 {_table([(k, v) for k, v in d.screening.items() if k not in ("models", "applicability", "predictions_not_run")])}
 <h2>Predicted cleavage by gut proteases</h2>{_table([(k, v) for k, v in gut.items()])}
 <h2>Comparison materials</h2>{_table([("Parent proteins", [f"{p.get('accession')} ({p.get('food_source')})" for p in cmp_.get("parent_proteins", [])]),
-                                       ("Hydrolysates to prepare", [f"{h.get('parent_protein')} by {h.get('pathway')}" for h in cmp_.get("hydrolysates", [])]), ("Note", cmp_.get("note"))])}
+                                       ("Note", cmp_.get("note"))])}
 <table><tr><th>Reference peptide</th><th>Sequence</th><th>Source or similarity</th></tr>{refs}</table>
 <h2>Limitations</h2><p>{e(d.limitations)}</p>
 <h2>Not established</h2><ul>{"".join(f"<li>{e(s)}</li>" for s in d.not_established)}</ul>

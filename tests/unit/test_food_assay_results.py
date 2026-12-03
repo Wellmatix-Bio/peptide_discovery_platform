@@ -113,3 +113,81 @@ def test_a_file_that_never_stops_changing_fails_loudly_and_writes_nothing(run_di
     with pytest.raises(ConcurrentUpdate):
         add_assay_result(run_dir, "PEP-1", RESULT)
     assert len(calls) == stage.MAX_ATTEMPTS and not Path(run_dir, "assays.json").exists()
+
+
+def raw(*pairs, unit_ok=True):
+    return [{"value": v, "biological_replicate_id": b, "technical_replicate_id": t} for v, b, t in pairs]
+
+
+FULL = {**{k: v for k, v in RESULT.items() if k != "replicates"}, "experiment_id": "EXP-1", "material_batch_id": "LOT-7", "exposure_time": 2, "exposure_time_unit": "h", "measurement_unit": "pg/mL",
+        "glp1": raw((75.2, "B1", "T1"), (76.8, "B1", "T2"), (72.5, "B2", "T1"), (73.0, "B2", "T2"), (70.1, "B3", "T1"), (71.9, "B3", "T2")),
+        "vehicle_control": raw((10.0, "B1", "T1"), (11.0, "B2", "T1")), "positive_control": raw((120.0, "B1", "T1")), "negative_control": raw((9.0, "B1", "T1")),
+        "viability": raw((98.0, "B1", "T1")), "viability_unit": "%", "identity_confirmed": True, "assay_interference_status": "None detected"}
+
+
+def test_replicate_counts_are_derived_from_the_raw_measurements_not_their_number(run_dir):
+    saved = add_assay_result(run_dir, "PEP-1", {**FULL, "replicates": 99})  # a stated count is replaced by the derived one
+    assert saved.replicates == 3 and saved.biological_replicates == 3 and saved.technical_measurements == {"B1": 2, "B2": 2, "B3": 2}  # six entries, three biological replicates
+    stored = assays(run_dir)["PEP-1"][0]
+    assert stored["experiment_id"] == "EXP-1" and stored["glp1"][0] == {"value": 75.2, "biological_replicate_id": "B1", "technical_replicate_id": "T1"} and stored["viability_unit"] == "%"
+
+
+def test_a_result_without_raw_data_keeps_its_entered_replicates_and_the_new_fields_stay_unrecorded(run_dir):
+    saved = add_assay_result(run_dir, "PEP-1", RESULT)
+    assert saved.replicates == 3 and saved.biological_replicates is None and saved.technical_measurements is None and saved.glp1 is None and saved.identity_confirmed is None
+
+
+@pytest.mark.parametrize("change", [
+    {"replicates": None, "glp1": None},  # neither a count nor raw data
+    {"measurement_unit": None},  # raw data without its unit
+    {"viability_unit": None},
+    {"exposure_time_unit": None},
+    {"glp1": raw((1.0, "B1", "T1"), (2.0, "B1", "T1"))},  # the same replicate pair twice
+    {"glp1": []},
+    {"glp1": raw((-1.0, "B1", "T1"))},
+    {"assay_interference_status": "Maybe"},
+])
+def test_inconsistent_raw_data_is_refused(run_dir, change):
+    with pytest.raises(ValidationError):
+        add_assay_result(run_dir, "PEP-1", {**FULL, **change})
+
+
+def _approval(ids, **kw):
+    return {"material": "Purified peptide", "decision": "Approved", "reviewer": "R. Reviewer", "assay_result_ids": ids, **kw}
+
+
+def test_a_validation_approval_rests_on_real_qc_pass_results_of_the_peptide_and_material(run_dir):
+    from food.e_validation.stage import InvalidApproval, add_validation_approval, validation_approvals
+
+    good = add_assay_result(run_dir, "PEP-1", RESULT)
+    test = add_assay_result(run_dir, "PEP-1", {**RESULT, "is_test_data": True})
+    pending = add_assay_result(run_dir, "PEP-1", {**RESULT, "qc": "Pending"})
+    # MARK: HYDROLYSATE
+    # other_material = add_assay_result(run_dir, "PEP-1", {**RESULT, "material": "Hydrolysate"})  # only "Purified peptide" is accepted now
+    other_peptide = add_assay_result(run_dir, "PEP-2", RESULT)
+    for bad in (test, pending, other_peptide):
+        with pytest.raises(InvalidApproval):
+            add_validation_approval(run_dir, "PEP-1", _approval([bad.id]))
+    with pytest.raises(InvalidApproval):
+        add_validation_approval(run_dir, "PEP-1", _approval(["assay-nope"]))
+    with pytest.raises(UnknownPeptide):
+        add_validation_approval(run_dir, "PEP-9", _approval([good.id]))
+    with pytest.raises(ValidationError):
+        add_validation_approval(run_dir, "PEP-1", _approval([]))
+    first = add_validation_approval(run_dir, "PEP-1", _approval([good.id]))
+    second = add_validation_approval(run_dir, "PEP-1", _approval([good.id], decision="Not approved", comment="re-read"))
+    assert first.id.startswith("approval-") and [a.decision for a in validation_approvals(run_dir, "PEP-1")] == ["Approved", "Not approved"] and validation_approvals(run_dir, "PEP-2") == []
+    assert json.loads(Path(run_dir, "validation_approvals.json").read_text(encoding="utf-8"))["PEP-1"][1]["id"] == second.id and set(assays(run_dir)) == {"PEP-1", "PEP-2"}  # kept apart from the assay results
+
+
+def test_a_validation_approval_belongs_to_one_batch_of_the_material(run_dir):
+    from food.e_validation.stage import InvalidApproval, add_validation_approval
+
+    a = add_assay_result(run_dir, "PEP-1", {**RESULT, "material_batch_id": "LOT-A"})
+    b = add_assay_result(run_dir, "PEP-1", {**RESULT, "material_batch_id": "LOT-B"})
+    none = add_assay_result(run_dir, "PEP-1", RESULT)
+    assert add_validation_approval(run_dir, "PEP-1", _approval([a.id])).material_batch_id == "LOT-A"
+    assert add_validation_approval(run_dir, "PEP-1", _approval([none.id])).material_batch_id is None
+    for mixed in ([a.id, b.id], [a.id, none.id]):
+        with pytest.raises(InvalidApproval):
+            add_validation_approval(run_dir, "PEP-1", _approval(mixed))

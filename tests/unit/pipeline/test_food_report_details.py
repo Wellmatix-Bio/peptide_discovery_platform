@@ -161,7 +161,7 @@ def test_a_designed_peptide_gets_its_mass_and_the_terminal_state_stated():
 
 
 def test_the_generation_stage_stores_the_mass_of_every_designed_peptide():
-    from food.c_discovery.generation import stage as generation
+    from food.pipeline.stages import generation
 
     source = Path(generation.__file__).read_text(encoding="utf-8")
     assert "mono_mass=round(masses.mono_mass(" in source and "chemistry_notes=masses.chemistry_notes(" in source

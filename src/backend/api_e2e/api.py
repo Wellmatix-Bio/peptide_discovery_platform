@@ -1095,6 +1095,20 @@ def _create_local_food_job(request: FoodCreateRequest, fi: FoodInput) -> FoodCre
     return _food_response(request, fi, LOCAL_JOB_PREFIX + run_id, run_dir)
 
 
+FOOD_CLAIM_WAIT_SECONDS = 60  # how long a second request waits for the first one to finish creating its job
+
+
+def _claim_food_request(path: str) -> bool:
+    """True when this call now owns creating the request's job, False when another call already does. A claim marked "failed" can be taken again."""
+    try:
+        text, version = storage.read_text_versioned(path)
+    except FileNotFoundError:
+        text, version = None, None
+    if version is not None and text != "failed":
+        return False
+    return storage.write_text_if_version(path, "creating", version)  # atomic on GCS: of two simultaneous claims one gets False
+
+
 def _create_vertex_food_job(request: FoodCreateRequest, fi: FoodInput) -> FoodCreateResponse:
     """Submit the food worker as a Vertex AI Custom Job. The input and the run config go to the run folder; the worker waits for its staging config."""
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
@@ -1118,13 +1132,29 @@ def _create_vertex_food_job(request: FoodCreateRequest, fi: FoodInput) -> FoodCr
     staging_config_path = storage.join(artifacts, "requests", "food", request.request_id, "config.json")
 
     # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
-    if storage.exists(staging_config_path):
+    def first_job() -> FoodCreateResponse | None:
+        if not storage.exists(staging_config_path):
+            return None
         try:
-            run_id = json.loads(storage.read_text(staging_config_path))["run_id"]
-        except Exception:
-            logging.exception("Staging config %s exists but could not be read; treating %s as new", staging_config_path, request.request_id)
-        else:
-            return _food_response(request, fi, f"{parent}/customJobs/{run_id}", storage.join(artifacts, "runs", run_id))
+            stored = json.loads(storage.read_text(staging_config_path))
+            run_id = stored["run_id"]
+        except (ValueError, KeyError):
+            return None  # the marker of a job still being created, or unreadable: no job name to return yet
+        return _food_response(request, fi, stored.get("job_name") or f"{parent}/customJobs/{run_id}", storage.join(artifacts, "runs", run_id))
+
+    if (existing := first_job()) is not None:
+        return existing
+
+    # The request's folder is claimed by writing a marker into the staging config before the job is created; the real config replaces it once the job exists.
+    # A request that loses the claim waits for the first one's job and returns it.
+    deadline = time.monotonic() + FOOD_CLAIM_WAIT_SECONDS
+    while not _claim_food_request(staging_config_path):
+        if (existing := first_job()) is not None:
+            return existing
+        if time.monotonic() > deadline:
+            raise HTTPException(409, f"The job for request {request.request_id} is still being created; send the request again in a moment")
+        time.sleep(1)
+    started = False
 
     custom_job = {
         "display_name": f"ai-peptide-discovery-food-{request.request_id[:12]}",
@@ -1151,7 +1181,7 @@ def _create_vertex_food_job(request: FoodCreateRequest, fi: FoodInput) -> FoodCr
         job_id = job.name.rsplit("/", 1)[-1]
         result_path = storage.join(artifacts, "runs", job_id)
         try:
-            config = _store_food_input(result_path, fi, request).model_copy(update={"run_id": job_id, "artifacts_dir": artifacts, "model_store": models})
+            config = _store_food_input(result_path, fi, request).model_copy(update={"run_id": job_id, "job_name": job.name, "artifacts_dir": artifacts, "model_store": models})
             body = config.model_dump_json(indent=2)
             storage.write_text(storage.join(result_path, "config.json"), body)
             storage.write_text(staging_config_path, body)
@@ -1161,10 +1191,17 @@ def _create_vertex_food_job(request: FoodCreateRequest, fi: FoodInput) -> FoodCr
             except Exception:
                 logging.exception("Could not cancel job %s after config upload failed", job.name)
             raise HTTPException(502, f"Config upload failed for {job.name}; cancellation requested") from exc
+        started = True
     except GoogleAuthError as exc:
         raise HTTPException(503, "Google credentials are unavailable") from exc
     except GoogleAPICallError as exc:
         raise HTTPException(502, str(exc)) from exc
+    finally:
+        if not started:
+            try:
+                storage.write_text(staging_config_path, "failed")  # nothing was started: let the retry through
+            except Exception:
+                logging.exception("Could not release the claim %s", staging_config_path)
     return _food_response(request, fi, job.name, result_path)
 
 

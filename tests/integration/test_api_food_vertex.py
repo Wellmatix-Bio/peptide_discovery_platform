@@ -40,6 +40,8 @@ def service(monkeypatch):
     monkeypatch.setattr(api.storage, "write_text", lambda path, data: objects.__setitem__(path, data))
     monkeypatch.setattr(api.storage, "read_text", lambda path: objects[path])
     monkeypatch.setattr(api.storage, "exists", lambda path: path in objects)
+    monkeypatch.setattr(api.storage, "read_text_versioned", lambda path: (objects[path], str(len(objects[path]))) if path in objects else (_ for _ in ()).throw(FileNotFoundError(path)))
+    monkeypatch.setattr(api.storage, "write_text_if_version", lambda path, data, version: (str(len(objects[path])) if path in objects else None) == version and not objects.__setitem__(path, data))
     client = TestClient(api.app)
     client.created = created
     return client, objects, calls, job

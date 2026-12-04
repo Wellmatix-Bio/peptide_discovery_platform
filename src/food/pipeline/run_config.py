@@ -23,4 +23,5 @@ class FoodRunConfig(RunConfig):
     fasta_path: str  # the submitted FASTA, stored in the run directory
     food_source: str = ""  # applies to every record whose header carries no FS= (empty for a run of library proteins, whose headers carry it)
     allergen_source: bool | None = None  # for a protein with no source record; None: not established, never False by default
+    job_name: str = ""  # the Vertex job's full name, so a repeated request returns the name the first one did (empty for a local run)
     source_records_path: str = ""  # source records (family, allergen-source flag, version, release) for the proteins the library matched or supplied

@@ -103,10 +103,17 @@ def read_text_versioned(path: str | Path, *, encoding: str = "utf-8") -> tuple[s
     """(text, version). The version changes whenever the file is rewritten: the GCS generation, or the modification time and size of a local file."""
     if is_gcs_path(path):
         bucket_name, blob_path = _split_gcs_uri(str(path))
-        blob = _gcs_client().bucket(bucket_name).get_blob(blob_path)
-        if blob is None:
-            raise FileNotFoundError(str(path))
-        return blob.download_as_text(encoding=encoding, if_generation_match=blob.generation), str(blob.generation)  # the text is of exactly that generation
+        from google.api_core.exceptions import NotFound
+
+        for attempt in range(3):
+            blob = _gcs_client().bucket(bucket_name).get_blob(blob_path)
+            if blob is None:
+                raise FileNotFoundError(str(path))
+            try:
+                return blob.download_as_text(encoding=encoding, if_generation_match=blob.generation), str(blob.generation)  # the text is of exactly that generation
+            except NotFound:  # rewritten between the two calls, so that generation is gone: read the new one
+                if attempt == 2:
+                    raise
     p = Path(path)
     stat = p.stat()
     return p.read_text(encoding=encoding), f"{stat.st_mtime_ns}:{stat.st_size}"

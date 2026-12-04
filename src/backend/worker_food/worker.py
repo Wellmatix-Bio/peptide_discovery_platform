@@ -15,6 +15,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from google.api_core.exceptions import NotFound
+from pydantic import ValidationError
 
 from backend.worker.worker import CompletedRunExists, completed_run_reason
 from common import storage
@@ -32,7 +33,7 @@ def load_job_config(path: str, wait_seconds: float = 0) -> FoodRunConfig:
     while True:
         try:
             return FoodRunConfig.model_validate_json(storage.read_text(path))
-        except (FileNotFoundError, NotFound):
+        except (FileNotFoundError, NotFound, ValidationError):  # a marker is not the config: the API replaces it once the job exists
             if time.monotonic() >= deadline:
                 raise
             time.sleep(min(1.0, max(0, deadline - time.monotonic())))

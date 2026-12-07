@@ -178,6 +178,32 @@ def job_name(job_id):
     return job_id
 
 
+CLAIM_WAIT_SECONDS = 60  # how long a second request waits for the first one to finish creating its job
+
+
+def _claim_request(path: str) -> bool:
+    """True when this call now owns creating the request's job, False when another call already does. A claim marked "failed" can be taken again."""
+    try:
+        text, version = storage.read_text_versioned(path)
+    except FileNotFoundError:
+        text, version = None, None
+    if version is not None and text != "failed":
+        return False
+    return storage.write_text_if_version(path, "creating", version)  # atomic on GCS: of two simultaneous claims one gets False
+
+
+def _claim_or_first_job(path: str, request_id: str, first_job):
+    """None when this call now owns creating the request's job. Otherwise the job the first call started, waited for if it is still being created; 409 when it takes too long."""
+    deadline = time.monotonic() + CLAIM_WAIT_SECONDS
+    while not _claim_request(path):
+        if (existing := first_job()) is not None:
+            return existing
+        if time.monotonic() > deadline:
+            raise HTTPException(409, f"The job for request {request_id} is still being created; send the request again in a moment")
+        time.sleep(1)
+    return None
+
+
 @app.post("/api/v1/jobs/create", response_model=CreateJobResponse, status_code=202)
 def create_job(request: CreateJobRequest):
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
@@ -216,32 +242,20 @@ def create_job(request: CreateJobRequest):
     # A RETRY RETURNS THE JOB THE FIRST ATTEMPT STARTED. It must not start a second one.
     #
     # Every job for a request_id is launched with `--config <staging_config_path>` -- one path,
-    # shared by every attempt -- and the worker waits up to 120s for that file to appear. So a
-    # second create overwrote it with the second run's config, and the first job, if it had not
-    # read the file yet, then picked up the SECOND run's config: two paid GPU jobs writing their
-    # results into one run directory, with the first run's own directory left empty forever.
-    #
-    # shortcut: this is read-then-write, so two creates racing inside the same instant can both
-    # still pass. Upgrade to a GCS precondition write (ifGenerationMatch=0) on the staging config
-    # if that is ever observed; the window here is the width of one GCS write.
-    if storage.exists(staging_config_path):
+    # shared by every attempt -- and the worker waits up to 120s for that file to appear. A second
+    # create would overwrite it, and the first job could then pick up the SECOND run's config.
+    # The staging file doubles as a claim: see _claim_or_first_job.
+    def first_job() -> CreateJobResponse | None:
+        if not storage.exists(staging_config_path):
+            return None
         try:
-            previous = json.loads(storage.read_text(staging_config_path))
-            run_id = previous["run_id"]
-        except Exception:
-            # Unreadable or half-written: there is no job name to return, so fall through and
-            # create one. Logged because it is the only path that can still double-submit.
-            logging.exception(
-                "Staging config %s exists but could not be read; treating %s as a new request",
-                staging_config_path,
-                request.request_id,
-            )
-        else:
-            return CreateJobResponse(
-                request_id=request.request_id,
-                job_id=f"{parent}/customJobs/{run_id}",
-                result_path=storage.join(artifacts, "runs", run_id),
-            )
+            run_id = json.loads(storage.read_text(staging_config_path))["run_id"]
+        except (ValueError, KeyError):
+            return None  # the marker of a job still being created, or unreadable: no job name to return yet
+        return CreateJobResponse(request_id=request.request_id, job_id=f"{parent}/customJobs/{run_id}", result_path=storage.join(artifacts, "runs", run_id))
+
+    if (existing := first_job()) is not None:
+        return existing
     try:
         brief_stage = {
             "metabolic": "s01_metabolic_therapeutic_product_brief",
@@ -262,6 +276,9 @@ def create_job(request: CreateJobRequest):
         brief_model.model_validate(config.for_stage(brief_stage).params["brief"])
     except (ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    if (existing := _claim_or_first_job(staging_config_path, request.request_id, first_job)) is not None:
+        return existing
+    started = False
     custom_job = {
         "display_name": f"ai-peptide-discovery-{ {'metabolic': 'metabolic', 'cosmetic': 'cosmetic'}.get(request.pipeline, 'e2e') }-{request.request_id[:12]}",
         "labels": {
@@ -322,10 +339,17 @@ def create_job(request: CreateJobRequest):
             raise HTTPException(
                 502, f"Config upload failed for {job.name}; cancellation requested"
             ) from exc
+        started = True
     except GoogleAuthError as exc:
         raise HTTPException(503, "Google credentials are unavailable") from exc
     except GoogleAPICallError as exc:
         raise HTTPException(502, str(exc)) from exc
+    finally:
+        if not started:
+            try:
+                storage.write_text(staging_config_path, "failed")  # nothing was started: let the retry through
+            except Exception:
+                logging.exception("Could not release the claim %s", staging_config_path)
     return CreateJobResponse(
         request_id=request.request_id,
         job_id=job.name,
@@ -436,19 +460,26 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
     staging_config_path = storage.join(artifacts, "requests", "immunomodulation", request.request_id, "config.json")
 
     # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
-    if storage.exists(staging_config_path):
+    def first_job() -> ImmunoCreateResponse | None:
+        if not storage.exists(staging_config_path):
+            return None
         try:
             run_id = json.loads(storage.read_text(staging_config_path))["run_id"]
-        except Exception:
-            logging.exception("Staging config %s exists but could not be read; treating %s as new", staging_config_path, request.request_id)
-        else:
-            return ImmunoCreateResponse(
-                request_id=request.request_id,
-                job_id=f"{parent}/customJobs/{run_id}",
-                result_path=storage.join(artifacts, "runs", run_id),
-                accepted=len(peptides),
-                rejected=rejected,
-            )
+        except (ValueError, KeyError):
+            return None  # the marker of a job still being created, or unreadable: no job name to return yet
+        return ImmunoCreateResponse(
+            request_id=request.request_id,
+            job_id=f"{parent}/customJobs/{run_id}",
+            result_path=storage.join(artifacts, "runs", run_id),
+            accepted=len(peptides),
+            rejected=rejected,
+        )
+
+    if (existing := first_job()) is not None:
+        return existing
+    if (existing := _claim_or_first_job(staging_config_path, request.request_id, first_job)) is not None:
+        return existing
+    started = False
 
     custom_job = {
         "display_name": f"ai-peptide-discovery-immuno-{request.request_id[:12]}",
@@ -492,10 +523,17 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
             except Exception:
                 logging.exception("Could not cancel job %s after config upload failed", job.name)
             raise HTTPException(502, f"Config upload failed for {job.name}; cancellation requested") from exc
+        started = True
     except GoogleAuthError as exc:
         raise HTTPException(503, "Google credentials are unavailable") from exc
     except GoogleAPICallError as exc:
         raise HTTPException(502, str(exc)) from exc
+    finally:
+        if not started:
+            try:
+                storage.write_text(staging_config_path, "failed")  # nothing was started: let the retry through
+            except Exception:
+                logging.exception("Could not release the claim %s", staging_config_path)
     return ImmunoCreateResponse(
         request_id=request.request_id, job_id=job.name, result_path=result_path, accepted=len(peptides), rejected=rejected
     )

@@ -47,6 +47,20 @@ def service(monkeypatch):
     monkeypatch.setattr(api.storage, "write_text", lambda path, data: objects.__setitem__(path, data))
     monkeypatch.setattr(api.storage, "read_text", lambda path: objects[path])
     monkeypatch.setattr(api.storage, "exists", lambda path: path in objects)
+
+    def read_versioned(path):
+        if path not in objects:
+            raise FileNotFoundError(path)
+        return objects[path], objects[path]  # the text stands in for the version
+
+    def write_if_version(path, data, version):
+        if objects.get(path) != version:
+            return False
+        objects[path] = data
+        return True
+
+    monkeypatch.setattr(api.storage, "read_text_versioned", read_versioned)
+    monkeypatch.setattr(api.storage, "write_text_if_version", write_if_version)
     client = TestClient(api.app)
     client.created = created
     return client, objects, calls, job
@@ -86,6 +100,28 @@ def test_a_retry_returns_the_first_job_without_submitting_another(service):
     second = client.post(f"{BASE}/create", json=body)
     assert second.status_code == 202 and second.json()["job_id"] == first["job_id"]
     assert len(client.created) == 1
+
+
+def test_a_request_still_being_created_is_not_started_twice(service, monkeypatch):
+    client, objects, _, _ = service
+    objects[STAGING] = "creating"
+    monkeypatch.setattr(api, "CLAIM_WAIT_SECONDS", 0)
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    response = client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]})
+    assert response.status_code == 409 and client.created == []
+
+
+def test_a_failed_config_upload_releases_the_claim(service, monkeypatch):
+    client, objects, _, _ = service
+
+    def write(path, data):
+        if "/runs/" in path:
+            raise OSError("bucket unavailable")
+        objects[path] = data
+
+    monkeypatch.setattr(api.storage, "write_text", write)
+    assert client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]}).status_code == 502
+    assert objects[STAGING] == "failed"
 
 
 def test_create_refuses_when_the_bucket_lacks_a_model(service):

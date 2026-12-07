@@ -54,7 +54,7 @@ def service(monkeypatch):
             "container_spec"
         ]["args"][1]
         if not calls:
-            assert path not in objects  # First config is published after submission.
+            assert objects.get(path) == "creating"  # Only the claim marker is there until the real config is published after submission.
         calls.append(kwargs)
         return job
 
@@ -71,6 +71,20 @@ def service(monkeypatch):
     monkeypatch.setattr(api.storage, "read_text", lambda path: objects[path])
     # get_job_status() calls exists() before read_text(); unmocked it reaches real GCS.
     monkeypatch.setattr(api.storage, "exists", lambda path: path in objects)
+
+    def read_versioned(path):
+        if path not in objects:
+            raise FileNotFoundError(path)
+        return objects[path], objects[path]  # the text stands in for the version
+
+    def write_if_version(path, data, version):
+        if objects.get(path) != version:
+            return False
+        objects[path] = data
+        return True
+
+    monkeypatch.setattr(api.storage, "read_text_versioned", read_versioned)
+    monkeypatch.setattr(api.storage, "write_text_if_version", write_if_version)
     example = (
         Path(__file__).resolve().parents[2] / "src/backend/api_e2e/example_request.json"
     )
@@ -498,16 +512,44 @@ def test_retrying_a_request_returns_the_first_job_and_starts_no_second_one(servi
     assert again.json()["job_id"] == JOB
 
 
-def test_a_retry_whose_staging_config_is_unreadable_still_submits(service):
-    """Half-written or corrupt staging config: there is no job name to return, so the request has
-    to go through rather than fail. This is the one path that can still double-submit, which is
-    why api.py logs it."""
+def test_a_request_whose_first_attempt_is_still_creating_waits_then_409s(service, monkeypatch):
+    """A claim with no job behind it (a creator still running, or one that died) must not let a second job through."""
     client, sdk, job, objects, calls, payload = service
-    assert client.post("/api/v1/jobs/create", json=payload).status_code == 202
     staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
-    objects[staging] = "{not json"
-    assert client.post("/api/v1/jobs/create", json=payload).status_code == 202
-    assert len(calls) == 2
+    objects[staging] = "creating"
+    monkeypatch.setattr(api, "CLAIM_WAIT_SECONDS", 0)
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409
+    assert calls == []
+
+
+def test_a_second_request_gets_the_job_the_first_finishes_creating(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
+    objects[staging] = "creating"
+
+    def first_attempt_finishes(seconds):
+        objects[staging] = json.dumps({"run_id": "456"})
+
+    monkeypatch.setattr(api.time, "sleep", first_attempt_finishes)
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert response.status_code == 202 and response.json()["job_id"] == JOB
+    assert calls == []
+
+
+def test_a_failed_first_attempt_releases_the_claim_for_the_retry(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
+
+    def write(path, data):
+        if "/runs/" in path:
+            raise ServiceUnavailable("upload failed")
+        objects[path] = data
+
+    monkeypatch.setattr(api.storage, "write_text", write)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
+    assert objects[staging] == "failed"
+    assert api._claim_request(staging)
 
 
 def test_an_unfinished_run_is_tagged_from_the_stage_when_the_config_is_missing(service):

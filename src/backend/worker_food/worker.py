@@ -9,10 +9,8 @@ import argparse
 import json
 import logging
 import random
-import tempfile
 import time
-from dataclasses import asdict, replace
-from pathlib import Path
+from dataclasses import replace
 
 from google.api_core.exceptions import NotFound
 from pydantic import ValidationError
@@ -21,8 +19,9 @@ from backend.worker.worker import CompletedRunExists, completed_run_reason
 from common import storage
 from food.pipeline.run_config import FoodRunConfig
 from food.b_digestion.proteases import list_proteases
-from food.shared.entities import FoodRun, ProteinFamily
-from food.shared.run_store import write_protein_families, write_proteases, write_run
+from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.shared.entities import FoodRun
+from food.shared.run_store import read_protein_qc_issues, read_proteins, write_digestion_settings, write_protein_qc_issues, write_proteases, write_proteins, write_run
 
 log = logging.getLogger("worker_food")
 
@@ -39,23 +38,22 @@ def load_job_config(path: str, wait_seconds: float = 0) -> FoodRunConfig:
             time.sleep(min(1.0, max(0, deadline - time.monotonic())))
 
 
-def load_run_proteins(config: FoodRunConfig):
-    """The submitted proteins with the run's food source, allergen status and protein-family cluster; QC issues and clustering notes come with them."""
+def load_run_proteins(config: FoodRunConfig) -> list:
+    """The run's proteins as the pipeline works on them, each with the cluster it was assigned; the clustered proteins are saved back to the run's `proteins.jsonl`.
+    A run started from its config alone (the command line) has none saved yet: they come from its FASTA, with the run's food source and allergen status."""
     from food.a_proteins.families import assign_clusters
-    from food.a_proteins.protein import load_proteins
+    from food.a_proteins.ingest import ingest_upload
+    from food.a_proteins.library import library
+    from food.a_proteins.protein import with_clusters, working
 
-    with tempfile.TemporaryDirectory() as tmp:  # the FASTA sits in the run folder, local or gs://; the reader wants a file
-        fasta = Path(tmp) / "proteins.fasta"
-        fasta.write_text(storage.read_text(config.fasta_path), encoding="utf-8")
-        records = None
-        if config.source_records_path:  # the library's records for the proteins it supplied or matched
-            records = Path(tmp) / "source_records.csv"
-            records.write_text(storage.read_text(config.source_records_path), encoding="utf-8")
-        proteins, issues = load_proteins(fasta, records)
-    # a record's own flag stands; the run's allergen status covers the proteins no record covers
-    proteins = [replace(p, food_source=p.food_source or config.food_source, allergen_source=p.allergen_source if p.allergen_source is not None else config.allergen_source) for p in proteins]
-    proteins, notes = assign_clusters(proteins)
-    return proteins, issues, notes
+    run_dir = storage.join(config.artifacts_dir, "runs", config.run_id)
+    entities = read_proteins(run_dir)
+    if not entities:
+        entities, issues = ingest_upload(storage.read_text(config.fasta_path), library(), food_source=config.food_source or None, allergen_source=config.allergen_source)
+        write_protein_qc_issues(run_dir, issues)
+    proteins, _ = assign_clusters([working(e) for e in entities])
+    write_proteins(run_dir, with_clusters(entities, proteins))
+    return proteins
 
 
 def ranking_rules() -> dict:
@@ -63,7 +61,7 @@ def ranking_rules() -> dict:
     from food.c_discovery import settings
 
     return {"min_length": settings.MIN_LENGTH, "max_length": settings.MAX_LENGTH, "model_stage_pool": settings.MODEL_TOP, "model_stage_pool_by_origin": dict(settings.MODEL_POOL), "final_count": settings.FINAL_COUNT,
-            "max_per_cluster": settings.MAX_PER_CLUSTER, "max_per_parent_family": settings.MAX_PER_PARENT_CLUSTER, "min_exact_evidence": settings.MIN_EXACT_EVIDENCE,
+            "max_per_cluster": settings.MAX_PER_CLUSTER, "max_per_parent_family": settings.MAX_PER_PARENT_CLUSTER, "min_glp1_active": settings.MIN_GLP1_ACTIVE,
             "tie_break": list(settings.TIEBREAK), "shortlist_size": settings.SHORTLIST_SIZE}
 
 
@@ -105,12 +103,11 @@ def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) 
         import torch
         from food.pipeline.runner import FoodPipelineRunner
 
-        proteins, issues, notes = load_run_proteins(config)
-        storage.write_text(storage.join(run_dir, "protein_qc.json"), json.dumps([asdict(i) for i in issues]))
-        write_protein_families(run_dir, [ProteinFamily(protein_id=p.substrate_id, cluster=p.cluster, source=p.cluster_source, protein_family=p.protein_family) for p in proteins], notes)
+        proteins = load_run_proteins(config)
         write_proteases(run_dir, list_proteases())
+        write_digestion_settings(run_dir, DEFAULT_SETTINGS.to_dict())
         if not proteins:
-            raise ValueError("no usable protein records in the submitted FASTA: " + "; ".join(f"{i.substrate_id}: {i.message}" for i in issues))
+            raise ValueError("no usable protein records in the submitted FASTA: " + "; ".join(f"record {i.record}: {i.message}" for i in read_protein_qc_issues(run_dir)))
         random.seed(config.seed)
         np.random.seed(config.seed)
         torch.manual_seed(config.seed)

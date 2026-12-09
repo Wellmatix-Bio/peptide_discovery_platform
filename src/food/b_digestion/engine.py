@@ -67,6 +67,7 @@ def digest_substrate(
     cumulative_labels = cumulative_by_stage[-1]
     stage_sites = [sorted(c) for c in cumulative_by_stage]
     final_sites = stage_sites[-1]
+    hydrolysis = round(len(final_sites) / (n - 1), 4) if n > 1 else None  # the bonds the pathway's enzymes can cut, of all the protein's bonds
 
     for si, st in enumerate(pathway.stages):
         sites = stage_sites[si]
@@ -128,6 +129,7 @@ def digest_substrate(
                         "missed_cleavages_stage": k - j - 1,
                         "missed_cleavages_final": internal_final,
                         "is_limit_product": internal_final == 0,
+                        "degree_of_hydrolysis": hydrolysis,
                         "origin_type": ORIGIN_TYPE,
                         "evidence_class": EVIDENCE_CLASS,
                     }

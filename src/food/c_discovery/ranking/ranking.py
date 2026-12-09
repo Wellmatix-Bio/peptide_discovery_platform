@@ -52,7 +52,7 @@ def diverse_shortlist(seqs: list[str], order: np.ndarray, n: int) -> list[int]:
 
 
 def split_pool(seqs: list[str], designed: np.ndarray, X: np.ndarray, quotas: dict[str, int]) -> list[int]:
-    """Indices of the model-stage pool. Each origin is ordered on its own (fewest dominators on the cheap objectives, ties by evidence, near-duplicates dropped) and takes its quota;
+    """Indices of the model-stage pool. Each origin is ordered on its own (fewest dominators on the cheap objectives, ties by the first of them, near-duplicates dropped) and takes its quota;
     slots an origin cannot fill go to the other origin's next best."""
     total = sum(quotas.values())
     ranked: dict[str, list[int]] = {}
@@ -62,9 +62,9 @@ def split_pool(seqs: list[str], designed: np.ndarray, X: np.ndarray, quotas: dic
         if len(idx):
             order = np.lexsort((-X[idx, 0], dominator_counts(X[idx])))
             ranked[name] = [int(idx[j]) for j in diverse_shortlist([seqs[i] for i in idx], order, total)]
-    chosen = [i for name, got in ranked.items() for i in got[:quotas[name]]]
+    chosen = [i for name, got in ranked.items() for i in got[:quotas.get(name, 0)]]
     for name, got in ranked.items():
-        chosen += got[quotas[name]:][:total - len(chosen)]
+        chosen += got[quotas.get(name, 0):][:total - len(chosen)]
     return chosen
 
 
@@ -96,12 +96,12 @@ def crowding_distance(Y: np.ndarray, front: np.ndarray) -> np.ndarray:
     return d
 
 
-def select_final(front: np.ndarray, crowd: np.ndarray, clusters: np.ndarray, parents: list[str], direct: np.ndarray,
-                 n: int, min_direct: int, weak: np.ndarray | None = None, strong: np.ndarray | None = None) -> tuple[list[int], dict]:
-    """Evidence-gated, diverse selection. Order inside a front: fewest weak objectives first (a count of poor scores, shown in the output),
+def select_final(front: np.ndarray, crowd: np.ndarray, clusters: np.ndarray, parents: list[str], active: np.ndarray,
+                 n: int, min_active: int, weak: np.ndarray | None = None, strong: np.ndarray | None = None) -> tuple[list[int], dict]:
+    """GLP-1-gated, diverse selection. Order inside a front: fewest weak objectives first (a count of poor scores, shown in the output),
     then most strong objectives (top third of the pool), then crowding distance for spread. Counts, never a weighted total.
 
-    Pass 1 takes candidates that pass the evidence gate, front by front, until `min_direct` are chosen (or none are left).
+    Pass 1 takes candidates that pass the GLP-1 gate, front by front, until `min_active` are chosen (or none are left).
     Pass 2 fills the remaining slots from everything else. Caps: MAX_PER_CLUSTER per sequence cluster and
     MAX_PER_PARENT_CLUSTER per parent protein family. Returns (chosen indices, gate report)."""
     chosen: list[int] = []
@@ -117,21 +117,21 @@ def select_final(front: np.ndarray, crowd: np.ndarray, clusters: np.ndarray, par
     w = np.zeros(len(front), dtype=int) if weak is None else weak
     st = np.zeros(len(front), dtype=int) if strong is None else strong
     order = sorted(range(len(front)), key=lambda i: (front[i], w[i], -st[i], -crowd[i], i))
-    want = min(min_direct, n)
+    want = min(min_active, n)
     for i in order:
         if len(chosen) >= want:
             break
-        if direct[i]:
+        if active[i]:
             take(i)
-    n_direct = len(chosen)
+    n_active = len(chosen)
     for i in order:
         if len(chosen) >= n:
             break
         if i not in chosen:
             take(i)
     chosen.sort(key=lambda i: (front[i], w[i], -st[i], -crowd[i], i))
-    return chosen, {"min_exact_evidence_requested": want, "exact_evidence_selected_in_pass_1": n_direct,
-                    "exact_evidence_in_final": int(sum(direct[i] for i in chosen)), "shortfall": max(0, want - n_direct)}
+    return chosen, {"min_glp1_active_requested": want, "glp1_active_selected_in_pass_1": n_active,
+                    "glp1_active_in_final": int(sum(active[i] for i in chosen)), "shortfall": max(0, want - n_active)}
 
 
 def rationale(row: dict, objs: list[str], pool_best: dict) -> str:
@@ -167,29 +167,28 @@ def _dominance(Y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return dom.sum(1), dom.sum(0)
 
 
-def pareto_pick_selection(pool: list[dict], objs: list[str], clusters, parents: list[str], n: int, min_direct: int,
+def pareto_pick_selection(pool: list[dict], objs: list[str], clusters, parents: list[str], n: int, min_active: int,
                           tiebreak: tuple | None = None, max_per_cluster: int | None = None, max_per_parent: int | None = None):
     """Iterative Pareto selection. No thresholds, no pool percentiles, no randomness.
 
     pick: among the remaining candidates take the best of Pareto front 1 (the peptide that dominates the most remaining candidates; ties by
           the fixed `tiebreak` columns, then sequence). Put it in the list, remove it from the candidates, repeat until n are chosen.
     scan: (a) diversity: the first peptide, in pick order, that takes a sequence cluster or parent family over its cap is dropped for good
-          (never returned to the candidates); (b) evidence gate: if fewer than `min_direct` pass the evidence gate (EXACT_SEQUENCE), the last-added peptide without it
-          peptide is dropped for good. After a drop the slot is refilled with the same pick rule (from direct-evidence candidates only while
+          (never returned to the candidates); (b) GLP-1 gate: if fewer than `min_active` pass the GLP-1 gate, the last-added peptide that did not pass itis dropped for good. After a drop the slot is refilled with the same pick rule (from GLP-1-active candidates only while
           the gate is unmet) and the scan runs again, until nothing is dropped. Rank = order of addition.
     Returns (chosen pool indices in rank order, report, per-peptide fields for the whole pool)."""
     tiebreak = settings.TIEBREAK if tiebreak is None else tiebreak
     max_per_cluster = settings.MAX_PER_CLUSTER if max_per_cluster is None else max_per_cluster
     max_per_parent = settings.MAX_PER_PARENT_CLUSTER if max_per_parent is None else max_per_parent
     Yall = np.array([[c[o] for o in objs] for c in pool])
-    direct = np.array([bool(c["evidence_gate_passed"]) for c in pool])  # an EXACT_SEQUENCE match with a positive or mixed effect
+    active = np.array([bool(c["glp1_gate_passed"]) for c in pool])  # the GLP-1 activity model calls it active, in its scope
     chosen: list[int] = []
     dominated_n: dict[int, int] = {}
     removed: set[int] = set()
-    dropped = {"diversity": [], "evidence_gate": []}
+    dropped = {"diversity": [], "glp1_gate": []}
 
-    def pick_one(direct_only: bool) -> bool:
-        rem = [i for i in range(len(pool)) if i not in removed and (direct[i] or not direct_only)]
+    def pick_one(active_only: bool) -> bool:
+        rem = [i for i in range(len(pool)) if i not in removed and (active[i] or not active_only)]
         if not rem:
             return False
         strength, dominated_by = _dominance(Yall[rem])
@@ -201,7 +200,7 @@ def pareto_pick_selection(pool: list[dict], objs: list[str], clusters, parents: 
         return True
 
     def gate_unmet() -> bool:
-        return len(chosen) >= min(min_direct, n) and sum(direct[i] for i in chosen) < min(min_direct, n)
+        return len(chosen) >= min(min_active, n) and sum(active[i] for i in chosen) < min(min_active, n)
 
     while len(chosen) < n and pick_one(False):
         pass
@@ -217,21 +216,21 @@ def pareto_pick_selection(pool: list[dict], objs: list[str], clusters, parents: 
                 break
         reason = "diversity"
         if bad is None and gate_unmet():
-            expl = [i for i in chosen if not direct[i]]
+            expl = [i for i in chosen if not active[i]]
             if expl:
-                bad, reason = expl[-1], "evidence_gate"
+                bad, reason = expl[-1], "glp1_gate"
         if bad is None:
             break
         chosen.remove(bad)                                # stays in `removed`: never goes back to the candidates
         dropped[reason].append(pool[bad]["sequence"])
-        if not pick_one(reason == "evidence_gate"):     # gate refill: direct-evidence candidates only; diversity refill: any candidate
-            if reason == "evidence_gate":
-                break                                     # no direct-evidence candidate left: report the shortfall, do not loop
+        if not pick_one(reason == "glp1_gate"):     # gate refill: GLP-1-active candidates only; diversity refill: any candidate
+            if reason == "glp1_gate":
+                break                                     # no GLP-1-active candidate left: report the shortfall, do not loop
             pick_one(False)
     fr_all = pareto_fronts(Yall)
     per = {"pareto_front": [int(f) for f in fr_all], "n_fronts": int(fr_all.max()),
            "dominates_n_at_pick": [dominated_n.get(i, "") for i in range(len(pool))]}
-    rep = {"selected": len(chosen), "exact_evidence_in_final": int(sum(direct[i] for i in chosen)), "min_exact_evidence_requested": min(min_direct, n),
-           "shortfall": max(0, min(min_direct, n) - int(sum(direct[i] for i in chosen))), "dropped_for_diversity": dropped["diversity"],
-           "dropped_for_evidence_gate": dropped["evidence_gate"]}
+    rep = {"selected": len(chosen), "glp1_active_in_final": int(sum(active[i] for i in chosen)), "min_glp1_active_requested": min(min_active, n),
+           "shortfall": max(0, min(min_active, n) - int(sum(active[i] for i in chosen))), "dropped_for_diversity": dropped["diversity"],
+           "dropped_for_glp1_gate": dropped["glp1_gate"]}
     return chosen, rep, per

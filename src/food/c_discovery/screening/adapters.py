@@ -174,6 +174,25 @@ class Bitterness(_Base):
         return out
 
 
+class Glp1Activity(_Base):
+    """Platform glp1_activity_predictor_v1. The output is P(GLP-1 activity) and higher is the favourable outcome, so score = output; the label is predicted_active at 0.5.
+    A prediction from sequence, not measured evidence, and the model is not validated (its README): the ranking never merges it with evidence matches."""
+
+    def __init__(self, feature_extractor):
+        super().__init__(feature_extractor)
+        from model_store.glp1_activity_predictor_v1 import predictor as mod
+
+        self.mod, self.pred = mod, mod.Glp1ActivityPredictor()
+
+    def predict(self, seqs):
+        out = {}
+        for s, r in zip(seqs, self.pred.predict_batch(list(seqs), self.fe)):
+            p = r["p_glp1"]
+            out[s] = self._out_p(p, p, "predicted_active" if p >= 0.5 else "predicted_inactive", self.mod.applicability(len(s)),
+                                 f"P(GLP-1 activity)={p:.2f}, members {r['p_min']:.2f}-{r['p_max']:.2f} of {r['n_models']}; predicted, not measured; model not validated")
+        return out
+
+
 #: (name, objective, description, adapter class), in Phase 1 slot order.
 SLOTS = [
     ("allergenicity", "safety", "allergen likelihood of the peptide", Allergenicity),
@@ -182,6 +201,7 @@ SLOTS = [
     ("aggregation", "developability", "aggregation propensity", Aggregation),
     ("synthesis_feasibility", "developability", "synthesis difficulty", SynthesisFeasibility),
     ("bitterness", "developability", "bitterness risk", Bitterness),
+    ("glp1_activity", "activity", "predicted GLP-1 activity of the peptide", Glp1Activity),
 ]
 
 

@@ -1,26 +1,19 @@
-"""The food protein library: its data is intact, discovery finds the right proteins, and an upload is matched without ever being rejected."""
+"""The food protein library: its data is intact, discovery finds the right proteins, and a sequence is found whatever an upload calls it."""
 
 from __future__ import annotations
 
 import csv
 import hashlib
-import io
 from pathlib import Path
 
 import pytest
 
 from food.a_proteins.library import (
-    ACCESSION_ONLY_MESSAGE,
     DATA,
-    NOT_IN_LIBRARY_MESSAGE,
-    STATUS_ACCESSION_ONLY,
-    STATUS_EXACT,
-    STATUS_NOT_IN_LIBRARY,
     FoodLibrary,
     UnknownLibraryProteins,
     library,
 )
-from food.a_proteins.fasta import Substrate
 
 PHASE1_FASTA = Path(__file__).resolve().parents[1] / "fixtures" / "food" / "phase1" / "digestion_substrates.fasta"
 L = library()
@@ -28,11 +21,6 @@ L = library()
 
 def md5(path: Path) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()
-
-
-def upload(sid: str, seq: str) -> Substrate:
-    acc = sid.split(":")[0]
-    return Substrate(substrate_id=sid, accession=acc, precursor_start=1, precursor_end=len(seq), sequence=seq)
 
 
 def test_the_data_is_the_phase_1_library_and_matches_its_manifest():
@@ -78,46 +66,24 @@ def test_resolve_keeps_the_order_drops_repeats_and_names_what_is_missing():
     assert caught.value.missing == ["NOPE:1-9", "ALSO:1-9"]
 
 
-def test_the_fasta_and_records_of_chosen_proteins_round_trip():
-    chosen = L.resolve([L.proteins[0].substrate_id, L.proteins[10].substrate_id])
-    from food.a_proteins.fasta import read_fasta
-
-    path = Path(__file__).parent / "_tmp_library.fasta"
-    path.write_text(L.fasta_text(chosen), encoding="utf-8")
-    try:
-        subs, issues = read_fasta(path)
-    finally:
-        path.unlink()
-    assert issues == [] and [s.sequence for s in subs] == [p.sequence for p in chosen] and subs[0].food_source == chosen[0].food_source  # the FS= tag survives
-    rows = list(csv.DictReader(io.StringIO(L.records_csv(chosen))))
-    assert [r["accession"] for r in rows] == [p.accession for p in chosen] and rows[0]["library_substrate_id"] == chosen[0].substrate_id and rows[0]["uniprot_release"] == "2026_04"
+def test_the_fasta_of_chosen_proteins_carries_each_header_and_sequence():
+    chosen = L.resolve([L.proteins[3].substrate_id, L.proteins[0].substrate_id])
+    assert L.fasta_text(chosen) == "".join(f">{p.header}\n{p.sequence}\n" for p in chosen)
 
 
-def test_an_upload_with_a_library_sequence_matches_whatever_id_it_has():
-    p = L.proteins[5]
-    (m,) = L.match_upload([upload("MY-WHEY-1", p.sequence)])
-    assert (m.status, m.library_substrate_id, m.protein_family, m.allergen_source) == (STATUS_EXACT, p.substrate_id, p.protein_family, p.allergen_source)
+def test_an_exact_sequence_finds_the_library_protein_whatever_the_upload_calls_it():
+    p = next(x for x in L.proteins if x.protein_family)
+    assert L.exact(p.sequence) == p
 
 
-def test_an_upload_that_is_not_in_the_library_is_reported_not_rejected():
-    (m,) = L.match_upload([upload("NEW1", "MKVLAAGIVGLLLAQPSAFAEQ" * 3)])
-    assert m.status == STATUS_NOT_IN_LIBRARY and m.message == NOT_IN_LIBRARY_MESSAGE and m.library_substrate_id is None and m.allergen_source is None
+def test_a_sequence_that_is_not_in_the_library_finds_nothing():
+    assert L.exact("MKVLAAGIVGLLLAQPSAFAEQ" * 3) is None
 
 
-def test_the_same_accession_with_another_sequence_gets_no_library_data():
-    p = L.proteins[7]
-    changed = p.sequence[:-1] + ("A" if p.sequence[-1] != "A" else "G")
-    (m,) = L.match_upload([upload(p.substrate_id, changed)])
-    assert m.status == STATUS_ACCESSION_ONLY and m.message == ACCESSION_ONLY_MESSAGE and m.protein_family is None
-
-
-def test_the_records_of_matched_uploads_are_keyed_by_the_uploads_accession():
-    p = L.proteins[5]
-    uploads = [upload("MY-WHEY-1", p.sequence), upload("NEW1", "MKVLAAGIVGLLLAQPSAFAEQ" * 3)]
-    matches = L.match_upload(uploads)
-    rows = list(csv.DictReader(io.StringIO(L.matched_records_csv(uploads, matches))))
-    assert [r["accession"] for r in rows] == ["MY-WHEY-1"] and rows[0]["library_substrate_id"] == p.substrate_id and rows[0]["protein_family"] == p.protein_family
-    assert L.matched_records_csv(uploads[1:], matches[1:]) is None  # nothing matched: no records
+def test_a_library_protein_carries_the_record_fields_a_protein_entity_needs():
+    p = L.by_id["A0A023GQG9:22-749"]
+    assert (p.precursor_start, p.precursor_end, p.taxon_id, p.source_status, p.reviewed) == (22, 749, 4565, "source_species_match", False)
+    assert all(q.precursor_end - q.precursor_start + 1 == len(q.sequence) and q.taxon_id and q.source_status and q.reviewed is not None for q in L.proteins)
 
 
 def test_a_library_built_from_other_data_loads_the_same_way(tmp_path):

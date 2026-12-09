@@ -2,8 +2,8 @@
 
 Two uses:
 - Library discovery: a customer picks library proteins and runs the pipeline without uploading anything.
-- Library matching: an uploaded protein that is exactly a library protein gets the library's family, allergen-source flag, version and UniProt release. An uploaded protein that
-  is not in the library is never rejected for that; it is reported as "not in the library" and keeps what the customer supplied.
+- Library matching: an uploaded protein that is exactly a library protein gets the library's family, allergen-source flag, version, UniProt release and the rest of its record.
+  An uploaded protein that is not in the library is never rejected for that, and nothing is reported about it: it keeps what the customer supplied.
 
 A library protein is a digestion substrate: one mature chain of a UniProt protein, the unit the digestion stage cuts. The data is a copy of the Phase 1 protein library, with its
 UniProt release recorded in `data/MANIFEST.json`. Standard library only, so the API can use it without the pipeline.
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import json
 import os
 import tempfile
@@ -54,14 +53,6 @@ def data_dir() -> Path:
         _downloaded[setting] = target
     return _downloaded[setting]
 
-STATUS_EXACT = "exact_sequence"
-STATUS_ACCESSION_ONLY = "accession_sequence_differs"
-STATUS_NOT_IN_LIBRARY = "not_in_library"
-
-NOT_IN_LIBRARY_MESSAGE = "not in the library: family and allergen source are not established; the run uses what was supplied with the upload"
-ACCESSION_ONLY_MESSAGE = "the accession is in the library but the sequence differs (another chain, isoform or variant), so no library data is applied"
-
-
 class UnknownLibraryProteins(ValueError):
     def __init__(self, missing: list[str]):
         super().__init__(f"not in the library: {', '.join(missing[:10])}{' ...' if len(missing) > 10 else ''}")
@@ -86,20 +77,15 @@ class LibraryProtein:
     retrieved_at: str | None
     n_terminus: str | None = None  # the chain's N-terminal end (a TERMINUS_MEANING code); None when the FASTA header has none
     c_terminus: str | None = None
+    precursor_start: int = 1  # residue 1 of the chain in the UniProt entry
+    precursor_end: int = 1
+    taxon_id: int | None = None
+    source_status: str | None = None
+    reviewed: bool | None = None
 
     def info(self) -> dict:
         """The protein without its sequence, for listings."""
         return {k: v for k, v in self.__dict__.items() if k not in ("sequence", "header")}
-
-
-@dataclass(frozen=True)
-class Match:
-    id: str  # the uploaded record's substrate id
-    status: str
-    library_substrate_id: str | None = None
-    protein_family: str | None = None
-    allergen_source: bool | None = None
-    message: str = ""
 
 
 def _flag(value: str | None) -> bool | None:
@@ -123,7 +109,6 @@ class FoodLibrary:
         self._by_sequence: dict[str, LibraryProtein] = {}
         for p in self.proteins:
             self._by_sequence.setdefault(hashlib.sha256(p.sequence.encode()).hexdigest(), p)
-        self._accessions = {p.accession for p in self.proteins}
 
     def _protein(self, s: Substrate) -> LibraryProtein:
         r = self.records.get(s.accession, {})
@@ -131,7 +116,8 @@ class FoodLibrary:
             substrate_id=s.substrate_id, accession=s.accession, name=r.get("protein_name") or s.name.replace("_", " "), food_source=s.food_source or r.get("food_source", ""),
             kind=s.kind, length=len(s.sequence), sequence=s.sequence, header=s.header, protein_family=r.get("protein_family") or None, organism=r.get("organism") or None,
             n_terminus=s.n_terminus or None, c_terminus=s.c_terminus or None, allergen_source=_flag(r.get("allergen_source_flag")), sequence_version=r.get("sequence_version") or None, uniprot_release=r.get("uniprot_release") or None,
-            retrieved_at=r.get("retrieved_at") or None)
+            retrieved_at=r.get("retrieved_at") or None, precursor_start=s.precursor_start, precursor_end=s.precursor_end,
+            taxon_id=int(r["taxon_id"]) if r.get("taxon_id") else None, source_status=r.get("source_status") or None, reviewed=_flag(r.get("reviewed")))
 
     # ------------------------------------------------------------------ discovery
     def summary(self) -> dict:
@@ -172,47 +158,10 @@ class FoodLibrary:
     def fasta_text(self, proteins: list[LibraryProtein]) -> str:
         return "".join(f">{p.header}\n{p.sequence}\n" for p in proteins)
 
-    def records_csv(self, proteins: list[LibraryProtein], rekey: dict[str, str] | None = None) -> str:
-        """The source records of these proteins, one per accession, in the library's own columns plus `library_substrate_id`.
-        `rekey` maps a library substrate id to the accession an uploaded protein uses, so the pipeline's join by accession finds the record."""
-        out = io.StringIO()
-        writer = csv.DictWriter(out, fieldnames=[*self.record_columns, "library_substrate_id"], lineterminator="\n")
-        writer.writeheader()
-        seen: set[str] = set()
-        for p in proteins:
-            row = dict(self.records.get(p.accession, {}))
-            if not row:
-                continue
-            if rekey and p.substrate_id in rekey:
-                row["accession"] = rekey[p.substrate_id]
-            if row["accession"] in seen:
-                continue
-            seen.add(row["accession"])
-            writer.writerow({**row, "library_substrate_id": p.substrate_id})
-        return out.getvalue()
-
     # ------------------------------------------------------------------ matching an upload
-    def match_upload(self, uploaded: list[Substrate]) -> list[Match]:
-        """Each uploaded record against the library: the same sequence, the same accession with another sequence, or neither. Never a rejection."""
-        out = []
-        for s in uploaded:
-            hit = self._by_sequence.get(hashlib.sha256(s.sequence.encode()).hexdigest())
-            if hit is not None:
-                out.append(Match(s.substrate_id, STATUS_EXACT, hit.substrate_id, hit.protein_family, hit.allergen_source,
-                                 f"same sequence as library protein {hit.substrate_id}: its family, allergen-source flag and release are applied"))
-            elif s.accession in self._accessions:
-                out.append(Match(s.substrate_id, STATUS_ACCESSION_ONLY, message=ACCESSION_ONLY_MESSAGE))
-            else:
-                out.append(Match(s.substrate_id, STATUS_NOT_IN_LIBRARY, message=NOT_IN_LIBRARY_MESSAGE))
-        return out
-
-    def matched_records_csv(self, uploaded: list[Substrate], matches: list[Match]) -> str | None:
-        """Source records for the exactly matched uploads, keyed by the upload's accession; None when nothing matched."""
-        rekey = {m.library_substrate_id: s.accession for s, m in zip(uploaded, matches) if m.status == STATUS_EXACT}
-        if not rekey:
-            return None
-        proteins = [self.by_id[i] for i in rekey]
-        return self.records_csv(proteins, rekey)
+    def exact(self, sequence: str) -> LibraryProtein | None:
+        """The library protein with exactly this sequence, or None."""
+        return self._by_sequence.get(hashlib.sha256(sequence.encode()).hexdigest())
 
 
 @lru_cache(maxsize=1)

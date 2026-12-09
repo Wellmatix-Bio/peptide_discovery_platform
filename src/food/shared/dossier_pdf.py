@@ -171,15 +171,12 @@ def origin_blocks(d: FoodDossier) -> list:
 
 
 def comparison_blocks(d: FoodDossier) -> list:
-    """The parent proteins, the hydrolysates they define and the reference peptides to compare with; the run's controls are on the shared page."""
+    """The parent proteins and the reference peptides to compare with; the run's controls are on the shared page."""
     cm = d.comparison_materials
     if not cm:
         return []
-    accession = {p.get("protein_id"): p.get("accession") or p.get("protein_id") for p in cm.get("parent_proteins", [])}
-    parents = [f"{p.get('accession') or p.get('protein_id')} ({p.get('food_source')})" if p.get("food_source") else str(p.get("accession") or p.get("protein_id"))
+    parents =[f"{p.get('accession') or p.get('protein_id')} ({p.get('food_source')})" if p.get("food_source") else str(p.get("accession") or p.get("protein_id"))
                for p in cm.get("parent_proteins", [])]
-    # MARK: HYDROLYSATE
-    # hydrolysates = [f"{accession.get(h.get('parent_protein'), h.get('parent_protein'))}: {pathway_text(h['pathway'])}" for h in cm.get("hydrolysates", [])]
     def role_text(role: str) -> str:
         if role.startswith("closest evidence peptide (") and role.endswith(")"):
             kind = role[len("closest evidence peptide ("):-1]
@@ -189,11 +186,8 @@ def comparison_blocks(d: FoodDossier) -> list:
     refs = [[role_text(r.get("role", "")), r.get("sequence"), r.get("source") if r.get("source") is not None else (number(r.get("similarity")) if r.get("similarity") is not None else "")]
             for r in cm.get("reference_peptides", []) if not str(r.get("role", "")).endswith("control")]
     short = lambda items, n: "; ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")  # noqa: E731
-    # MARK: HYDROLYSATE (the hydrolysate entry of the pairs below is switched off)
     blocks = [("title", "Compare with"),
               ("pairs", keep([("Parent proteins", short(parents, 3))]))]
-    # MARK: HYDROLYSATE
-    # ("Parent hydrolysates to prepare (parent protein and digestion route; not existing records)", short(hydrolysates, 2)) was the second entry of the pairs above
     if refs:
         blocks.append(("table", ["Reference peptide", "Sequence", "Source or similarity"], refs, [0.5, 0.25, 0.25]))
     return blocks
@@ -202,8 +196,8 @@ def comparison_blocks(d: FoodDossier) -> list:
 def evidence_blocks(d: FoodDossier) -> list:
     ev = d.evidence
     gate = ev.get("gate", {})
-    sentence_gate = ("Evidence gate: passed (an exact sequence match to an evidence peptide with a positive or mixed reported effect)." if gate.get("passed") else
-                     "Evidence gate: not passed (it needs an exact sequence match to an evidence peptide with a positive or mixed reported effect).")
+    sentence_gate = ("GLP-1 gate: passed (the GLP-1 activity model calls it active; a prediction from sequence, and the model is not validated)." if gate.get("passed") else
+                     "GLP-1 gate: not passed (the GLP-1 activity model did not call it active, did not apply to it, or did not run).")
 
     def describe(block: dict) -> str:
         if block["evidence_type"] == "NO_EVIDENCE":
@@ -273,7 +267,7 @@ def screening_blocks(d: FoodDossier) -> list:
                       else "The model did not run for this peptide.")
             rows.append([MODEL[name], "Not run", "-", "Not run", reason])
     pairs = keep([("Overall applicability (the worst of all checks)", APPLICABILITY.get(s.get("applicability_overall"), words(s.get("applicability_overall", "")))),
-                  ("GLP-1 activity classifier", (str(s.get("glp1_classifier_status", "")).lower() + "; it is not used for ranking") if s.get("glp1_classifier_status") else None)])
+                  ("GLP-1 activity classifier", (str(s.get("glp1_classifier_status", "")).lower() + "; it sets the GLP-1 gate and is a ranking objective") if s.get("glp1_classifier_status") else None)])
     return [("title", "Screening models"),
             ("small", "Each value is the model's own output for what it predicts, from 0 to 1; the last column says what a higher value means. The models predict different things. "
                       "Applicability is how well the peptide fits what each model was trained on: read it before the values."),
@@ -375,10 +369,10 @@ def ige_label(d: FoodDossier) -> str:
 RANK_VS_SHORTLIST = [
     "Rank is a peptide's place among the 25 ranked peptides (1 is first). It is set by the computed ranking and never changes, whatever the biology lead decides.",
     "Shortlist number is a peptide's place on the shortlist of at most 10, which is taken from the 25 in rank order. It is not the rank: shortlist number 1 can be rank 4. "
-    "A peptide is left off when its evidence is only a similarity or none, when a model itself calls it cytotoxic, aggregation-prone, insoluble or hard to synthesise, when a higher-ranked peptide "
-    "of the same parent protein family is already on the list, or when 4 designed peptides are already on it. The reason for each peptide is in the results.",
+    "A peptide is left off when its evidence is only a similarity or none, when a model itself calls it cytotoxic, aggregation-prone, insoluble or hard to synthesise, when 3 higher-ranked peptides "
+    "of the same parent protein family are already on the list, or when 4 designed peptides are already on it. The reason for each peptide is in the results.",
     "Why a peptide is among the 25: the 400 best peptides of the whole pool go to the models. The 25 are then picked front by front (a front is a group of peptides that no other peptide beats on "
-    "every score), at most 2 from one sequence cluster and 3 from one parent protein family, and 15 with an exact sequence match to an evidence peptide are asked for first. If fewer exist, "
+    "every score), at most 2 from one sequence cluster and 3 from one parent protein family, and 15 that the GLP-1 activity model calls active are asked for first. If fewer exist, "
     "the shortfall is reported. A peptide outside the 25 is not listed, and no reason is stored for it.",
 ]
 
@@ -474,16 +468,16 @@ def plain_ranking(dossiers: list[FoodDossier]) -> dict:
     rows = [[st["label"], fmt(st["n_in"]), fmt(st["n_out"]), "; ".join(f"{n:,} {why}" for why, n in st["removed"].items()) or "-"] for st in s.get("stages", [])]
     if s.get("shortlisted") is not None:
         rows.append(["Shortlist for biological review (its own rule, taken from the ranked list)", fmt(s.get("ranked")), fmt(s["shortlisted"]), "-"])
-    hard, gate, caps, pareto, objs = s.get("hard_rules") or {}, s.get("evidence_gate") or {}, s.get("caps") or {}, s.get("pareto") or {}, s.get("objectives") or {}
+    hard, gate, caps, pareto, objs = s.get("hard_rules") or {}, s.get("glp1_gate") or {}, s.get("caps") or {}, s.get("pareto") or {}, s.get("objectives") or {}
     length = (f"shorter than {hard['min_length']} or longer than {hard['max_length']} amino acids" if hard.get("min_length") else "outside the allowed length")
     removed = "; ".join(f"{n:,} {why}" for why, n in (hard.get("removed") or {}).items()) or "none"
     by_origin = (": " + " and ".join(f"{n:,} {'designed' if k == 'SYNTHETIC_DESIGN' else 'digested'}" for k, n in s["model_stage_pool_by_origin"].items()) + ", each origin ordered on its own") if s.get("model_stage_pool_by_origin") else ""
     left = [("title", "From the pool to the ranked list"), ("table", ["Step", "In", "Out", "Removed, and why"], rows, [0.4, 0.1, 0.1, 0.4]) if rows else ("small", "Not recorded for this run."),
             ("title", "Hard exclusions"),
             ("text", f"Before any model runs, a peptide is removed if it has a residue other than the 20 standard amino acids or is {length}. Removed in this run: {removed}. "
-                     f"After that, the best {fmt(s.get('model_stage_pool_size') or s.get('pool_sent_to_the_models'))} of the pool on three cheap objectives (near-duplicates dropped) go to the models{by_origin}."),
-            ("title", "Evidence gate"),
-            ("text", f"{gate.get('rule', '')} In this run: {fmt(gate.get('exact_evidence_requested'))} asked for, {fmt(gate.get('exact_evidence_in_final'))} with an exact sequence match in the ranked list, "
+                     f"After that, the best {fmt(s.get('model_stage_pool_size') or s.get('pool_sent_to_the_models'))} of the pool on two cheap objectives, digestion support and the developability rule (near-duplicates dropped) go to the models{by_origin}."),
+            ("title", "GLP-1 gate"),
+            ("text", f"{gate.get('rule', '')} In this run: {fmt(gate.get('glp1_active_requested'))} asked for, {fmt(gate.get('glp1_active_in_final'))} that pass it in the ranked list, "
                      f"shortfall {fmt(gate.get('shortfall'))}; {len(gate.get('dropped_for_the_gate') or [])} peptide(s) were dropped and replaced to meet the gate.")]
     cap_list = ", ".join((caps.get("dropped_for_the_caps") or [])[:10])
     right = [("title", "Objectives"),
@@ -521,7 +515,7 @@ def plain_overview(dossiers: list[FoodDossier]) -> dict:
                          "means more likely to be cytotoxic, and so on. Each page says what a higher value means for each model. Predicted IgE binding is its own risk.",
                          "Applicability is how well a peptide fits what a model was trained on: within range, limited or outside range. Read it before the scores.",
                          "Evidence type is a sequence relationship to a labelled evidence peptide: exact sequence, contains it, contained in it, or similar. It is never proof of GLP-1 activity, "
-                         "and no evidence means no data, not inactive. Only an exact sequence match with a positive or mixed reported effect passes the evidence gate.",
+                         "and no evidence means no data, not inactive. The GLP-1 gate is decided by the GLP-1 activity model, which is a prediction and is not validated.",
                          "Uncut bonds: the rules for pepsin, trypsin and chymotrypsin say where each enzyme cuts a peptide chain. The score is the share of the peptide's internal bonds that no rule "
                          "cuts. It is a rule-based prediction and does not measure survival in the gut.",
                          "A designed variant is an edited copy of a digestion fragment. It is looked up as itself. Its template's evidence is shown separately and is not transferred to it.",

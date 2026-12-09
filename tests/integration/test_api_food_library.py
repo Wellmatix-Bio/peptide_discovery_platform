@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import csv
-import io
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.api_e2e import api
 from food.a_proteins.library import library
 from food.pipeline.run_config import FOOD_REQUIRED_WEIGHT_FILES, FoodRunConfig
+from food.shared.run_store import read_protein_qc_issues, read_proteins
 
 BASE = "/api/v1/jobs/food"
 L = library()
@@ -58,14 +58,18 @@ def test_a_run_of_library_proteins_needs_no_fasta_and_carries_the_librarys_recor
     response = client.post(f"{BASE}/create", json={"request_id": "lib-1", "library_proteins": [WHEY.substrate_id, CASEIN.substrate_id]})
     assert response.status_code == 202, response.text
     body = response.json()
-    assert body["input_mode"] == "library" and body["accepted"] == 2 and body["rejected"] == [] and body["library_matches"] == []
+    assert body["input_mode"] == "library" and body["accepted"] == 2 and body["rejected"] == [] and "library_matches" not in body
     d = run_dir(tmp_path, body)
     config = FoodRunConfig.model_validate_json((d / "config.json").read_text())
-    assert config.source_records_path.endswith("source_records.csv") and config.food_source == "" and config.allergen_source is None
-    assert [r["accession"] for r in csv.DictReader((d / "source_records.csv").open(encoding="utf-8"))] == [WHEY.accession, CASEIN.accession]
+    assert config.source_records_path == "" and config.food_source == "" and config.allergen_source is None
     assert (d / "proteins.fasta").read_text(encoding="utf-8") == L.fasta_text([WHEY, CASEIN])
-    record = json.loads((d / "library_match.json").read_text())
-    assert record["mode"] == "library" and record["library_proteins"] == [WHEY.substrate_id, CASEIN.substrate_id] and record["library"]["uniprot_release"] == ["2026_04"]
+    assert not (d / "source_records.csv").exists() and not (d / "library_match.json").exists()
+    first, second = read_proteins(str(d))
+    assert (first.protein_id, second.protein_id) == ("PRT-0001", "PRT-0002") and [p.accession for p in (first, second)] == [WHEY.accession, CASEIN.accession]
+    assert (first.food_source, first.protein_family, first.allergen_flag, first.uniprot_release, first.precursor_start, first.precursor_end) == (
+        WHEY.food_source, WHEY.protein_family, WHEY.allergen_source, WHEY.uniprot_release, WHEY.precursor_start, WHEY.precursor_end)
+    assert (first.cluster, first.supplier, first.price_per_g) == (None, None, None)  # the worker clusters it later; the supplier fields are filled later
+    assert read_protein_qc_issues(str(d)) == []
 
 
 def test_an_unknown_library_protein_is_a_422_that_names_it_and_starts_nothing(local):
@@ -95,34 +99,34 @@ def upload_body(*records):
 def test_an_upload_that_is_exactly_a_library_protein_gets_its_record_and_one_that_is_not_is_kept(local):
     client, tmp_path = local
     body = client.post(f"{BASE}/create", json=upload_body(("MY-WHEY-1", WHEY.sequence), ("NEW-2", NOT_IN_LIBRARY))).json()
-    assert body["input_mode"] == "upload" and body["accepted"] == 2  # the protein that is not in the library is accepted
-    statuses = {m["id"]: m for m in body["library_matches"]}
-    assert statuses["MY-WHEY-1:1-" + str(len(WHEY.sequence))]["status"] == "exact_sequence" and statuses["MY-WHEY-1:1-" + str(len(WHEY.sequence))]["library_substrate_id"] == WHEY.substrate_id
-    unknown = statuses["NEW-2:1-66"]
-    assert unknown["status"] == "not_in_library" and "family and allergen source are not established" in unknown["message"] and unknown["protein_family"] is None
-    rows = list(csv.DictReader((run_dir(tmp_path, body) / "source_records.csv").open(encoding="utf-8")))
-    assert [r["accession"] for r in rows] == ["MY-WHEY-1"] and rows[0]["protein_family"] == WHEY.protein_family  # keyed by the upload's accession
+    assert body["input_mode"] == "upload" and body["accepted"] == 2 and body["rejected"] == [] and "library_matches" not in body  # the protein that is not in the library is accepted, with no issue
+    matched, unmatched = read_proteins(str(run_dir(tmp_path, body)))
+    assert (matched.protein_id, matched.accession, matched.food_source) == ("PRT-0001", "MY-WHEY-1", "Whey")  # the upload's own accession and food source
+    assert (matched.protein_family, matched.allergen_flag, matched.uniprot_release, matched.organism) == (WHEY.protein_family, WHEY.allergen_source, WHEY.uniprot_release, WHEY.organism)
+    assert (unmatched.protein_id, unmatched.accession, unmatched.protein_family, unmatched.sequence_version, unmatched.organism) == ("PRT-0002", "NEW-2", None, None, None)
+    assert unmatched.allergen_flag is True  # the request's allergen status covers a protein the library does not
     config = FoodRunConfig.model_validate_json((run_dir(tmp_path, body) / "config.json").read_text())
-    assert config.allergen_source is True and config.food_source == "Whey"  # for the proteins no record covers
+    assert config.allergen_source is True and config.food_source == "Whey"
 
 
 def test_an_upload_with_nothing_in_the_library_writes_no_records_and_is_not_refused(local):
     client, tmp_path = local
     response = client.post(f"{BASE}/create", json=upload_body(("NEW-1", NOT_IN_LIBRARY)))
-    assert response.status_code == 202 and [m["status"] for m in response.json()["library_matches"]] == ["not_in_library"]
+    assert response.status_code == 202 and "library_matches" not in response.json() and response.json()["rejected"] == []
     d = run_dir(tmp_path, response.json())
     assert not (d / "source_records.csv").exists() and FoodRunConfig.model_validate_json((d / "config.json").read_text()).source_records_path == ""
+    (protein,) = read_proteins(str(d))
+    assert (protein.protein_family, protein.sequence_checksum == hashlib.sha256(NOT_IN_LIBRARY.encode()).hexdigest()) == (None, True)
 
 
-def test_the_results_report_how_the_proteins_relate_to_the_library(local):
+def test_the_results_say_nothing_about_a_protein_that_is_not_in_the_library(local):
     client, tmp_path = local
     body = client.post(f"{BASE}/create", json=upload_body(("NEW-1", NOT_IN_LIBRARY))).json()
     d = run_dir(tmp_path, body)
-    (d / "candidates").mkdir()
-    (d / "candidates" / "s07_food_ranking_decision.jsonl").write_text("")
+    (d / "peptides.jsonl").write_text("")
     (d / "results.json").write_text(json.dumps({"status": "success", "n_final": 0}))
-    library_record = client.get(f"{BASE}/{body['job_id']}/results").json()["library"]
-    assert library_record["mode"] == "upload" and library_record["matches"][0]["status"] == "not_in_library" and library_record["library"]["name"]
+    results = client.get(f"{BASE}/{body['job_id']}/results").json()
+    assert "library" not in results and results["protein_qc"] == []  # no match is not an issue
 
 
 # --- Vertex path ------------------------------------------------------------------------------------------------------
@@ -142,11 +146,12 @@ def vertex(monkeypatch):
     return TestClient(api.app), objects
 
 
-def test_a_library_run_on_vertex_stores_its_records_beside_the_fasta(vertex):
+def test_a_library_run_on_vertex_stores_its_proteins_beside_the_fasta(vertex):
     client, objects = vertex
     body = client.post(f"{BASE}/create", json={"request_id": "lib-v", "library_proteins": [WHEY.substrate_id]}).json()
     run = "gs://test/artifacts/runs/77"
     assert body["input_mode"] == "library" and objects[f"{run}/proteins.fasta"] == L.fasta_text([WHEY])
-    assert next(csv.DictReader(io.StringIO(objects[f"{run}/source_records.csv"])))["accession"] == WHEY.accession
-    assert FoodRunConfig.model_validate_json(objects[f"{run}/config.json"]).source_records_path == f"{run}/source_records.csv"
-    assert json.loads(objects[f"{run}/library_match.json"])["mode"] == "library"
+    (line,) = objects[f"{run}/proteins.jsonl"].splitlines()
+    assert json.loads(line)["accession"] == WHEY.accession and json.loads(line)["protein_id"] == "PRT-0001"
+    assert objects[f"{run}/protein_qc_issues.jsonl"] == "" and f"{run}/source_records.csv" not in objects and f"{run}/library_match.json" not in objects
+    assert FoodRunConfig.model_validate_json(objects[f"{run}/config.json"]).source_records_path == ""

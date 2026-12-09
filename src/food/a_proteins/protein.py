@@ -1,51 +1,39 @@
-"""The food protein record and its loader. Fields come from the Phase 1 data foundation: the substrate FASTA and `source_records.csv`."""
+"""The food protein as the pipeline works on it: a `Substrate` plus the library facts of its stored `Protein` entity (food/shared/entities.py)."""
 from __future__ import annotations
 
-import csv
 from dataclasses import dataclass
-from pathlib import Path
 
-from .fasta import QCIssue, Substrate, read_fasta
+from food.shared.entities import Protein as ProteinEntity
+
+from .fasta import Substrate
 
 
 @dataclass
 class Protein(Substrate):
-    """A `Substrate` plus the provenance columns of `source_records.csv`; None means not recorded, never a default."""
+    """A `Substrate` plus the facts a library match or the run adds; None means not recorded, never a default."""
 
     version: str | None = None  # UniProt sequence_version
-    checksum: str | None = None  # sha256 of the complete sequence
+    checksum: str | None = None  # sha256 of the sequence
     organism: str | None = None
     taxon_id: str | None = None
     protein_family: str | None = None
-    allergen_source: bool | None = None  # allergen_source_flag: True / False, None when the table has no row
+    allergen_source: bool | None = None  # True / False, None when not established
     retrieved_at: str | None = None
     uniprot_release: str | None = None
-    cluster: str | None = None  # set by clusters.assign_clusters
-    cluster_source: str | None = None  # where `cluster` came from: family, sequence or protein_id (clusters.py)
+    cluster: str | None = None  # set by families.assign_clusters
+    cluster_source: str | None = None  # where `cluster` came from: family, sequence or protein_id (families.py)
 
 
-def _read_rows(path: str | Path) -> list[dict]:
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+def working(entity: ProteinEntity) -> Protein:
+    """The pipeline's form of a stored protein: its id is the substrate id."""
+    return Protein(
+        substrate_id=entity.protein_id, accession=entity.accession or "", precursor_start=entity.precursor_start, precursor_end=entity.precursor_end, sequence=entity.sequence,
+        kind=entity.kind or "unknown", food_source=entity.food_source, name=entity.name or "", n_terminus=entity.n_terminus, c_terminus=entity.c_terminus,
+        version=entity.sequence_version, checksum=entity.sequence_checksum, organism=entity.organism, taxon_id=None if entity.taxon_id is None else str(entity.taxon_id),
+        protein_family=entity.protein_family, allergen_source=entity.allergen_flag, uniprot_release=entity.uniprot_release, cluster=entity.cluster, cluster_source=entity.cluster_source)
 
 
-def load_proteins(
-    fasta: str | Path,
-    source_records: str | Path | None = None,
-) -> tuple[list[Protein], list[QCIssue]]:
-    """Proteins from a substrate FASTA, joined by accession to the source records when given.
-
-    A record with no row in the source records keeps allergen_source=None and gets a warning; nothing is guessed."""
-    subs, issues = read_fasta(fasta)
-    records = {r["accession"]: r for r in _read_rows(source_records)} if source_records else {}
-    out: list[Protein] = []
-    for s in subs:
-        r = records.get(s.accession)
-        if source_records and r is None:
-            issues.append(QCIssue(s.substrate_id, "warning", "NO_SOURCE_RECORD",
-                                  f"accession {s.accession} has no row in {Path(source_records).name}; allergen source and provenance are unknown"))
-        flag = {"True": True, "False": False}.get(r["allergen_source_flag"]) if r else None
-        out.append(Protein(**vars(s), version=r and r["sequence_version"], checksum=r and r["checksum"], organism=r and r["organism"],
-                           taxon_id=r and r["taxon_id"], protein_family=r and r["protein_family"], allergen_source=flag,
-                           retrieved_at=r and r["retrieved_at"], uniprot_release=r and r["uniprot_release"]))
-    return out, issues
+def with_clusters(entities: list[ProteinEntity], clustered: list[Protein]) -> list[ProteinEntity]:
+    """The stored proteins with the cluster the worker assigned to each."""
+    by_id = {p.substrate_id: p for p in clustered}
+    return [e.model_copy(update={"cluster": by_id[e.protein_id].cluster, "cluster_source": by_id[e.protein_id].cluster_source}) for e in entities]

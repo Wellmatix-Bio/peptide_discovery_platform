@@ -22,6 +22,7 @@ _KV = re.compile(r"(\w+)=(\S+)")
 
 #: What each end code of a library chain means (the Phase 1 data foundation's codes; the header carries NTERM= and CTERM=).
 TERMINUS_MEANING = {
+    "FREE": "a free end: nothing is known to have been removed or modified (the default for an uploaded protein)",
     "SIGNAL_CLEAVED": "a signal peptide was cut off at this end",
     "PROPEP_CLEAVED": "a propeptide was cut off at this end",
     "TRANSIT_CLEAVED": "a transit peptide was cut off at this end",

@@ -1,6 +1,6 @@
 """Dossier and experiment sheet of a food run, for the biology review (spec gate G2: 5-10 dossiers, assay plan and controls).
 
-Built only from what the run saved: the ranked candidates (`candidates/s07_food_ranking_decision.jsonl`), the reference controls (`ranking_report.json`) and the biology lead's saved
+Built only from what the run saved: the ranked candidates (`peptides.jsonl` and `peptide_origins.jsonl`), the reference controls (`ranking_report.json`) and the biology lead's saved
 decisions (`review/decisions.jsonl`). Nothing is estimated or filled in here. Every value the biology lead has to choose (endpoint, concentrations, time, cell line, replicates,
 vehicle, viability control) is left empty.
 
@@ -61,7 +61,7 @@ EVIDENCE_TYPE_MEANING = {
     "NO_EVIDENCE": "No evidence peptide qualifies. This means no data, not inactive.",
 }
 EVIDENCE_NOTE = "A sequence relationship, not proof of GLP-1 activity."
-EVIDENCE_GATE_RULE = "The evidence gate passes only with an EXACT_SEQUENCE match to an evidence peptide whose reported effect is positive or mixed."
+GLP1_GATE_RULE = "The GLP-1 gate passes a peptide the GLP-1 activity model calls active (its own label at 0.5) and applies to. That model is not validated: its output is a prediction from sequence, not measured evidence."
 
 #: What `uncut_bond_fraction` is and is not; shown wherever the value is shown.
 UNCUT_BOND_FRACTION_STATEMENT = ("uncut_bond_fraction is the share of the peptide's internal bonds that the rules for pepsin, trypsin and chymotrypsin do not cut. "
@@ -137,14 +137,14 @@ class FoodDossier(BaseModel):
     properties: dict = Field(default_factory=dict)
     digestion: dict = Field(default_factory=dict, description="Whether it is predicted or observed, and whether it is a final or an intermediate digestion product.")
     provenance: dict = Field(default_factory=dict, description="Parents, digestion path, clusters, and the template and guide of a designed peptide.")
-    evidence: dict = Field(default_factory=dict, description="The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the evidence gate.")
+    evidence: dict = Field(default_factory=dict, description="The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the GLP-1 gate.")
     safety_screening: dict = Field(default_factory=dict, description="Predicted IgE binding as its own risk, the other safety models, sequence liabilities, missing predictions and applicability limits.")
     screening: dict = Field(default_factory=dict, description="Per model: score, label, applicability, detail; the safety and developability objectives and their basis.")
     gut_stability: dict = Field(default_factory=dict)
     ranking: dict = Field(default_factory=dict, description="Computational rank, Pareto front and shortlist position kept apart, with the peptide's value on each objective the run used.")
     ranking_summary: dict = Field(default_factory=dict, description="How the run narrowed its candidates (the same for every peptide of a run): see the results route.")
     chemistry: dict = Field(default_factory=dict, description="Mass and terminal state, the predicted liabilities with their residue positions, and what is not measured. Predicted liabilities, measured chemical stability and protease susceptibility are separate.")
-    comparison_materials: dict = Field(default_factory=dict, description="Parent proteins, the hydrolysates they define, and reference peptides to compare with.")
+    comparison_materials: dict = Field(default_factory=dict, description="Parent proteins and reference peptides to compare with.")
     limitations: str = ""
     not_established: list[str] = Field(default_factory=lambda: list(NOT_ESTABLISHED))
     controls: list[dict] = Field(default_factory=list, description="Reference positive and negative controls proposed by rule.")
@@ -176,29 +176,13 @@ def _evidence_block(source: dict, prefix: str, applies_to: str) -> dict | None:
             "alignment": source.get(f"{prefix}evidence_alignment") if found else None}
 
 
-def _pathway_stages(pathway_id: str) -> list[dict]:
-    """The stages (stage name, enzymes, pH) of a digestion pathway, from the fixed digestion settings; empty for an unknown pathway."""
-    from food.b_digestion.settings import DEFAULT_SETTINGS
-
-    for pathway in DEFAULT_SETTINGS.pathways:
-        if pathway.id == pathway_id:
-            return [{"stage": stage.name, "enzymes": list(stage.enzymes), "ph": stage.ph} for stage in pathway.stages]
-    return []
-
-
 def _comparison_materials(candidate: dict, screening: dict, generation: dict, controls: list[dict]) -> dict:
-    """What to compare the candidate with, all identified from the run: the parent proteins, the hydrolysates those proteins and the pathways of the run define, and reference peptides."""
+    """What to compare the candidate with, all identified from the run: the parent proteins and reference peptides."""
     parents = candidate.get("parents") or []
     proteins: dict[str, dict] = {}
-    # MARK: HYDROLYSATE
-    # hydrolysates: dict[tuple, dict] = {}
     for p in parents:
         proteins.setdefault(p.get("protein_id"), {"protein_id": p.get("protein_id"), "accession": p.get("accession"), "food_source": p.get("food_source"),
                                                   "allergen_source": p.get("allergen_source"), "protein_n_terminus": p.get("protein_n_terminus"), "protein_c_terminus": p.get("protein_c_terminus"), "residues_in_uniprot_entry": f"{p.get('start_in_precursor')}-{p.get('end_in_precursor')}"})
-        # MARK: HYDROLYSATE
-        # if p.get("pathway"):
-        #     hydrolysates.setdefault((p.get("protein_id"), p["pathway"]), {"parent_protein": p.get("protein_id"), "food_source": p.get("food_source"), "pathway": p["pathway"],
-        #                                                                  "stages": _pathway_stages(p["pathway"])})
     references: list[dict] = []
     if generation.get("template_sequence"):
         references.append({"role": "template fragment", "sequence": generation["template_sequence"], "source": "the digestion fragment this design was edited from"})
@@ -210,9 +194,6 @@ def _comparison_materials(candidate: dict, screening: dict, generation: dict, co
         if screening.get(key):
             references.append({"role": label, "sequence": screening[key], "similarity": screening.get(sim_key)})
     references += [{"role": c.get("role"), "sequence": c.get("sequence"), "source": c.get("study") or None} for c in controls]
-    # MARK: HYDROLYSATE
-    # return {"parent_proteins": list(proteins.values()), "hydrolysates": list(hydrolysates.values()), "reference_peptides": references,
-    #         "note": "Hydrolysates are defined by the parent protein and the digestion pathway of this run. They are materials to prepare, not existing records."}
     return {"parent_proteins": list(proteins.values()), "reference_peptides": references}
 
 
@@ -281,7 +262,7 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
                                           "Final product: no enzyme of the pathway can cut inside it any more." if kind == "FINAL_PRODUCT" else
                                           "Intermediate product: an enzyme of the pathway could still cut inside it." if kind == "INTERMEDIATE_PRODUCT" else "Not recorded.")}
     evidence = {"candidate": _evidence_block(both, "", "CANDIDATE"), "template": _evidence_block(both, "template_", "TEMPLATE") if designed else None,
-                "gate": {"passed": ranking.get("evidence_gate_passed"), "rule": EVIDENCE_GATE_RULE},
+                "gate": {"passed": ranking.get("glp1_gate_passed"), "rule": GLP1_GATE_RULE},
                 "nearest_positive": _pick({"sequence": screening.get("nearest_positive"), "similarity": screening.get("nearest_positive_sim")}, ["sequence", "similarity"]) or None,
                 "nearest_negative": _pick({"sequence": screening.get("nearest_negative"), "similarity": screening.get("nearest_negative_sim")}, ["sequence", "similarity"]) or None,
                 "prior_art_alert": screening.get("prior_art_alert") or None, "digestion_support": screening.get("digestion_support"),
@@ -327,7 +308,7 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
                    "applicability": {k.removeprefix("applicability_"): v for k, v in ranking.items() if k.startswith("applicability_") and k != "applicability_assessed"
                                      and k != "applicability_not_assessed" and k != "applicability_overall"}},
         gut_stability=gut, comparison_materials=_comparison_materials(candidate, screening, generation, controls), controls=controls,
-        assay_plan={"primary_endpoint": PRIMARY_ENDPOINT, "material_type": "purified peptide (not intact protein or hydrolysate)",
+        assay_plan={"primary_endpoint": PRIMARY_ENDPOINT, "material_type": "purified peptide (not intact protein)",
                     "set_by_biology_lead": {name: None for name in ASSAY_DESIGN_FIELDS}},
         review={"decision": decision, "reason": review.get("reason") or None, "reviewer": review.get("reviewer"), "decided_at": review.get("decided_at"),
                 "allowed_decisions": list(REVIEW_DECISIONS)},
@@ -335,7 +316,7 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
 
 
 SHEET_COLUMNS = ["row_type", "shortlist_position", "rank", "peptide_id", "sequence", "length", "origin_type", "parent_proteins", "food_source", "parent_allergen_flag", "parent_n_terminus", "parent_c_terminus",
-                 "predicted_ige_binding", "oxidation_risks", "evidence_type", "evidence_gate_passed", "evidence_peptide", "evidence_study", "template_evidence_type",
+                 "predicted_ige_binding", "oxidation_risks", "evidence_type", "glp1_gate_passed", "evidence_peptide", "evidence_study", "template_evidence_type",
                  "applicability_overall", "predictions_not_run", "safety_flagged_models", "prior_art_alert",
                  *[f.split(" (")[0] for f in ASSAY_DESIGN_FIELDS], "status", "decision", "reviewer", "comments"]
 
@@ -362,7 +343,7 @@ def experiment_sheet(candidates: list[dict], controls: list[dict], reviews: dict
                      "parent_c_terminus": ";".join(dict.fromkeys(f"{p['protein_id']}:{p.get('protein_c_terminus') or 'not recorded'}" for p in parents)),
                      "predicted_ige_binding": (models.get("allergenicity") or {}).get("label", "not run"), "oxidation_risks": ";".join(liabilities),
                      "evidence_type": ranking.get("evidence_type") or screening.get("evidence_type") or "",
-                     "evidence_gate_passed": "yes" if ranking.get("evidence_gate_passed") else "no",
+                     "glp1_gate_passed": "yes" if ranking.get("glp1_gate_passed") else "no",
                      "evidence_peptide": ranking.get("evidence_peptide") or screening.get("evidence_peptide") or "", "evidence_study": screening.get("evidence_study", ""),
                      "template_evidence_type": screening.get("template_evidence_type", ""),
                      "applicability_overall": ranking.get("applicability_overall", ""), "predictions_not_run": ranking.get("predictions_not_run", ""),
@@ -444,8 +425,6 @@ def dossier_html(d: FoodDossier) -> str:
     plan = "".join(f"<tr><th>{e(k)}</th><td>to be set by the biology lead</td></tr>" for k in d.assay_plan.get("set_by_biology_lead", {}))
     refs = "".join(f"<tr><td>{e(str(r.get('role')))}</td><td>{e(str(r.get('sequence')))}</td><td>{e(str(r.get('source') or r.get('similarity') or ''))}</td></tr>" for r in cmp_.get("reference_peptides", []))
     review = d.review
-    # MARK: HYDROLYSATE (the "Hydrolysates to prepare" row of the Comparison materials table below is switched off; it was:)
-    #   ("Hydrolysates to prepare", [f"{h.get('parent_protein')} by {h.get('pathway')}" for h in cmp_.get("hydrolysates", [])]),
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dossier {e(d.sequence)}</title>
 <style>body{{font:14px/1.5 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#182638}}table{{border-collapse:collapse;width:100%;margin:.5rem 0 1.2rem}}
 th,td{{border:1px solid #dce4ee;padding:6px 9px;text-align:left;vertical-align:top}}th{{background:#f2f6fa;white-space:nowrap}}.banner{{background:#fff3df;border-left:4px solid #a35a00;padding:.6rem 1rem}}
@@ -540,7 +519,7 @@ def gate_summary(shortlisted: list[str], current: dict[str, dict]) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------------
-# How a run narrowed its candidates. How a food run narrowed its candidates to the ranked list, in the run's own numbers: the stage counts (from the run's audit log), the hard rules, the evidence gate, the caps and the
+# How a run narrowed its candidates. How a food run narrowed its candidates to the ranked list, in the run's own numbers: the stage counts (from the run's audit log), the hard rules, the GLP-1 gate, the caps and the
 # selection rule (from the ranking report). Pure functions on saved run data, so the results route, the dossier and the PDF show the same facts.
 
 
@@ -549,11 +528,11 @@ STAGE_LABEL = {
     "s04_food_generation": "Designed peptides added",
     "s05_food_screening": "Hard rules, then the best of the pool sent to the models",
     "s06_food_gut_stability": "Predicted cleavage by gut proteases",
-    "s07_food_ranking_decision": "Pareto ranking with the evidence gate and the caps",
+    "s07_food_ranking_decision": "Pareto ranking with the GLP-1 gate and the caps",
 }
 CUT_TO_MODEL_POOL = "not_in_model_shortlist"
 REASON_LABEL = {"non_standard_residue": "a residue other than the 20 standard amino acids", "too_short": "shorter than the minimum length", "too_long": "longer than the maximum length",
-                CUT_TO_MODEL_POOL: "not among the best of the pool on the three cheap objectives (cut before the slow models run, near-duplicates dropped)"}
+                CUT_TO_MODEL_POOL: "not among the best of the pool on the two cheap objectives, digestion support and the developability rule (cut before the slow models run, near-duplicates dropped)"}
 SELECTION_RULE = ("No weights. The ranking repeatedly takes, from Pareto front 1 of what remains, the peptide that dominates the most remaining candidates, puts it next in the list and removes "
                   "it. A peptide dominates another when it is at least as good on every objective and better on one. Ties are broken by the fixed order in tie_break (higher first), then by sequence.")
 CAP_RULE = ("After the picks, the first peptide in pick order that takes a sequence cluster or a parent protein family over its cap is dropped for good and its place is refilled by the same rule, "
@@ -590,9 +569,9 @@ def ranking_summary(report: dict, audit: list[dict], n_shortlisted: int | None =
                                   "only when every pooled peptide has it."},
         "pareto": {"n_fronts": facts.get("n_pareto_fronts"), "n_sequence_clusters": facts.get("n_clusters"), "selection_rule": SELECTION_RULE, "tie_break": rules.get("tie_break"),
                    "weights": "None: the ranking is weight-free."},
-        "evidence_gate": {"exact_evidence_requested": gate.get("min_exact_evidence_requested"), "exact_evidence_in_final": gate.get("exact_evidence_in_final"), "shortfall": gate.get("shortfall"),
-                          "dropped_for_the_gate": gate.get("dropped_for_evidence_gate"),
-                          "rule": "Of the ranked peptides, the run asks for a minimum number with an exact sequence match to an evidence peptide with a positive or mixed effect. If fewer exist, "
+        "glp1_gate": {"glp1_active_requested": gate.get("min_glp1_active_requested"), "glp1_active_in_final": gate.get("glp1_active_in_final"), "shortfall": gate.get("shortfall"),
+                          "dropped_for_the_gate": gate.get("dropped_for_glp1_gate"),
+                          "rule": "Of the ranked peptides, the run asks for a minimum number that the GLP-1 activity model calls active. If fewer exist, "
                                   "the shortfall is reported and the list is not padded."},
         "caps": {"max_per_sequence_cluster": rules.get("max_per_cluster"), "max_per_parent_family": rules.get("max_per_parent_family"), "dropped_for_the_caps": gate.get("dropped_for_diversity"),
                  "rule": CAP_RULE},

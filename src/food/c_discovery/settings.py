@@ -31,7 +31,7 @@ HYDROPHOBIC_FRACTION_LIMIT = 0.6
 LONG_PEPTIDE = 25
 
 # Funnel and ranking.
-MODEL_POOL = {"DIGESTION_DERIVED": 300, "SYNTHETIC_DESIGN": 100}  # peptides sent to the slow model stage per origin, each origin ordered on its own; a proposed 75:25 start, not derived from data
+MODEL_POOL = {"DIGESTION_DERIVED": 400}  # peptides sent to the slow model stage per origin, each origin ordered on its own; no designed peptides are proposed yet (a designed origin would need its own quota)
 MODEL_TOP = sum(MODEL_POOL.values())  # peptides sent to the slow model stage in all
 SHORTLIST_SIMILARITY = 0.6  # 3-mer Jaccard above which a shortlist candidate is a near-duplicate
 CLUSTER_DISTANCE = 0.6  # 1 - 3-mer Jaccard; closer peptides share a cluster
@@ -48,16 +48,13 @@ PATENT_PREFIXES = ("EP", "WO", "CN", "US")  # study ids that mark patent-sourced
 LIMITED_SIMILARITY = 0.6  # nearest-evidence similarity at or above this is "limited"
 
 # Selection (defaults awaiting sign-off).
-MIN_EXACT_EVIDENCE = 15  # of FINAL_COUNT: ranked candidates needing an EXACT_SEQUENCE match to an evidence peptide with a positive or mixed effect; a judgement call, not derived from data
+MIN_GLP1_ACTIVE = 15  # of FINAL_COUNT: ranked candidates needing to pass the GLP-1 gate, which the GLP-1 activity model decides (it calls the peptide active, in its scope); a judgement call, not derived from data
 MAX_PER_PARENT_CLUSTER = 3  # protein-family diversity
 
 # Biology shortlist and reference controls.
-SHORTLIST_SIZE = 10  # the most peptides on the biology shortlist (spec: 5 to 10); Phase 1 used 8
+SHORTLIST_SIZE = 10  # the most peptides on the biology shortlist: the top of the Pareto ranking, at most SHORTLIST_MAX_PER_FAMILY per parent protein family, no near-duplicates
+SHORTLIST_MAX_PER_FAMILY = 3
 SHORTLIST_MAX_SYNTHETIC = 4
-#: A peptide is eligible for the shortlist when it equals, contains or is a fragment of an evidence peptide whose reported effect is positive or mixed. There is no cap on how many
-#: eligible peptides lack an exact match. No-evidence peptides are not eligible, and sequence-similarity-only peptides are eligible only through SHORTLIST_EVIDENCE_DIGESTED. (Decided 2026-11-25.)
-SHORTLIST_EVIDENCE = ("EXACT_SEQUENCE", "CONTAINS_REFERENCE", "CONTAINED_IN_REFERENCE")
-SHORTLIST_EVIDENCE_DIGESTED = ("SEQUENCE_SIMILARITY",)  # also eligible for a digested peptide, when the nearest evidence peptide's effect is positive or most of the similar evidence peptides (at or above NEAR_THRESHOLD) are positive
 N_CONTROLS = 3  # positive and negative reference controls each
 
 

@@ -65,7 +65,7 @@ def assign_clusters(proteins: list[Protein], identity: float = IDENTITY, easy_cl
         elif p.substrate_id in by_sequence:
             out.append(replace(p, cluster=f"seq:{by_sequence[p.substrate_id]}", cluster_source="sequence"))
         else:
-            out.append(replace(p, cluster=f"protein:{p.accession}", cluster_source="protein_id"))
+            out.append(replace(p, cluster=f"protein:{p.accession or p.substrate_id}", cluster_source="protein_id"))
     return out, [note] if note else []
 
 

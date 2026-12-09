@@ -101,9 +101,6 @@ def test_the_uncut_bond_fraction_comes_with_cut_positions_and_the_statement_that
 def test_the_comparison_materials_name_parent_proteins_and_reference_peptides():
     cm = build_dossier(DESIGNED, CONTROLS).comparison_materials
     assert cm["parent_proteins"] and all(p["accession"] for p in cm["parent_proteins"])
-    # MARK: HYDROLYSATE
-    # assert cm["hydrolysates"] and all(h["pathway"] and h["stages"] for h in cm["hydrolysates"]) and "not existing records" in cm["note"]
-    assert "hydrolysates" not in cm
     roles = [r["role"] for r in cm["reference_peptides"]]
     assert "template fragment" in roles and "reference peptide the design was steered toward" in roles and roles.count("positive_control") == 3 and roles.count("negative_control") == 3
     assert any(r["role"].startswith("closest evidence peptide") for r in cm["reference_peptides"])
@@ -132,7 +129,7 @@ def test_the_experiment_sheet_lists_the_shortlist_in_order_then_the_controls_wit
     for r in candidates:
         assert r["status"] == PROPOSED_STATUS and r["parent_proteins"] and r["decision"] == "" == r["reviewer"] == r["comments"] and r["evidence_type"] and r["predicted_ige_binding"]
         assert all(r[c] == "" for c in ("glp1_endpoint", "concentration_range", "exposure_time", "cell_line", "vehicle", "viability_control", "biological_replicates"))
-    assert [r["evidence_type"] for r in candidates] == ["SEQUENCE_SIMILARITY", "SEQUENCE_SIMILARITY", "EXACT_SEQUENCE"] and [r["evidence_gate_passed"] for r in candidates] == ["no", "no", "yes"]
+    assert [r["evidence_type"] for r in candidates] == ["SEQUENCE_SIMILARITY", "SEQUENCE_SIMILARITY", "EXACT_SEQUENCE"] and [r["glp1_gate_passed"] for r in candidates] == ["no", "no", "yes"]
     assert candidates[0]["template_evidence_type"] and candidates[2]["template_evidence_type"] == ""
     assert all(set(r) == set(SHEET_COLUMNS) for r in rows)
 

@@ -1,8 +1,9 @@
-"""s07_food_ranking_decision: derived scores, evidence-gated Pareto selection, rationale, biology shortlist and reference controls.
+"""s07_food_ranking_decision: derived scores, GLP-1-gated Pareto selection, rationale, biology shortlist and reference controls.
 
 Ported from Phase 1 `7. AI Screening and Ranking/run.py` (after the model stage). No weighted total: objectives are compared by Pareto dominance, each model score is
-its own objective, and an out-of-domain model does not veto a peptide. The evidence gate passes only an EXACT_SEQUENCE match to an evidence peptide with a positive or mixed
-effect (MIN_EXACT_EVIDENCE of them are wanted in the final set). A designed peptide is looked up as itself; its template's evidence is never transferred to it.
+its own objective, and an out-of-domain model does not veto a peptide. The GLP-1 gate passes a peptide the GLP-1 activity model calls active (its own label, in scope of the model);
+MIN_GLP1_ACTIVE of them are wanted in the final set. The model is not validated: its output is a prediction, never merged with the evidence matches, which stay an objective.
+A designed peptide is looked up as itself; its template's evidence is never transferred to it.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from food.c_discovery import settings
 from food.b_digestion.explain import explain_candidates
 from food.c_discovery.evidence import load_evidence
 from food.c_discovery.ranking import ranking, shortlist
-from food.c_discovery.screening import checks, glp1_classifier
+from food.c_discovery.screening import checks
 from schemas.candidate import Candidate
 from schemas.run_config import StageConfig
 
@@ -22,7 +23,9 @@ logger = get_logger(__name__)
 
 #: Slot name -> objective it feeds, in Phase 1 order (models_config.json).
 MODEL_OBJECTIVES = {"allergenicity": "ige_binding", "cytotoxicity": "safety", "solubility": "developability", "aggregation": "developability",
-                    "synthesis_feasibility": "developability", "bitterness": "developability"}
+                    "synthesis_feasibility": "developability", "bitterness": "developability", "glp1_activity": "activity"}
+
+GLP1_MODEL_STATUS = "Not validated"  # glp1_activity_predictor_v1 (its README): not compared with length-only or source-only baselines; it feeds the GLP-1 gate and an objective all the same
 
 
 def flat_row(c: Candidate) -> dict:
@@ -32,12 +35,18 @@ def flat_row(c: Candidate) -> dict:
             "n_parent_clusters": len(c.parent_clusters), **c.predictions["screening"], **cleavage}
 
 
+def passes_gate(row: dict, models: dict[str, dict]) -> bool:
+    """The GLP-1 gate: the GLP-1 activity model calls the peptide active (its own label) and the peptide is in the model's scope. A model that did not run, or did not apply, is never a pass."""
+    glp1 = models.get("glp1_activity")
+    return bool(glp1 and glp1["label"] == "predicted_active" and glp1["applicability"] in settings.SCORING_APPLICABILITY)
+
+
 def derive(row: dict, models: dict[str, dict], ready: set[str]) -> dict:
-    """Digestion plausibility, the model objectives, safety and developability, evidence gate, applicability and coverage of one peptide."""
+    """Digestion plausibility, the model objectives, safety and developability, GLP-1 gate, applicability and coverage of one peptide."""
     gut = row.get("uncut_bond_fraction", np.nan)
     s = row["digestion_support"]
     row["digestion_plausibility"] = round((s + gut) / 2, 3) if not np.isnan(gut) else s
-    row["glp1_classifier_status"] = glp1_classifier.STATUS  # reported, not ranked on
+    row["glp1_classifier_status"] = GLP1_MODEL_STATUS
     row.setdefault("stability", np.nan)
     model_app = []
     for name in MODEL_OBJECTIVES:
@@ -51,7 +60,7 @@ def derive(row: dict, models: dict[str, dict], ready: set[str]) -> dict:
         val, basis, flagged = checks.combine_objective(sc, row["developability_rule"] if obj == "developability" else None)
         row[obj] = round(val, 3) if val == val else np.nan
         row[f"{obj}_basis"], row[f"{obj}_flagged_models"] = basis, flagged
-    row["evidence_gate_passed"] = bool(row.get("evidence_type") == "EXACT_SEQUENCE" and row.get("evidence_direction") in ("positive", "mixed"))
+    row["glp1_gate_passed"] = passes_gate(row, models)
     row["applicability_evidence"] = checks.evidence_applicability(row)
     row["applicability_stability"] = checks.stability_applicability(row)
     row["applicability_overall"] = checks.worst([row["applicability_evidence"], row["applicability_stability"]] + model_app)
@@ -78,13 +87,13 @@ def limitations(row: dict, n_evidence: int, missing_models: list[str]) -> str:
 
 
 def rank_pool(rows: list[dict], n_final: int, n_evidence: int, ready: set[str]) -> tuple[list[dict], dict, dict]:
-    """(ranked rows in rank order, evidence-gate report, run facts). `rows` are derived rows of the model-stage pool."""
+    """(ranked rows in rank order, GLP-1-gate report, run facts). `rows` are derived rows of the model-stage pool."""
     wanted = settings.OBJECTIVES + [f"model_{n}_score" for n in MODEL_OBJECTIVES if n in ready] + ["evidence"]  # evidence last
     objs = [o for o in wanted if all(o in r and not np.isnan(r[o]) for r in rows)]
     dropped = [o for o in wanted if o not in objs]
     clusters = ranking.cluster([r["sequence"] for r in rows])
     parents = [shortlist.first_parent_cluster(r) for r in rows]
-    chosen, gate, per = ranking.pareto_pick_selection(rows, objs, clusters, parents, n_final, settings.MIN_EXACT_EVIDENCE)
+    chosen, gate, per = ranking.pareto_pick_selection(rows, objs, clusters, parents, n_final, settings.MIN_GLP1_ACTIVE)
     for k, r in enumerate(rows):
         r["cluster"], r["n_fronts"] = int(clusters[k]), per["n_fronts"]
         r["pareto_front"], r["dominates_n_at_pick"] = per["pareto_front"][k], per["dominates_n_at_pick"][k]

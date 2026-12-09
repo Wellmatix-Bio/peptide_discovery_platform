@@ -53,7 +53,7 @@ def toy_pool(n=60):
     return [
         {"sequence": f"PEP{i:03d}", "evidence": float(rng.random()), "coverage": 0.6, "digestion_plausibility": float(rng.random()),
          "developability_rule": float(rng.random()), "model_allergenicity_score": float(rng.random()),
-         "model_cytotoxicity_score": float(rng.random()), "evidence_gate_passed": bool(i % 2)}
+         "model_cytotoxicity_score": float(rng.random()), "glp1_gate_passed": bool(i % 2)}
         for i in range(n)
     ]
 
@@ -69,8 +69,8 @@ def test_pareto_pick_is_deterministic_and_respects_caps_and_gate():
     assert len(a[0]) == 10 and len(set(a[0])) == 10
     cl, pa = [clusters[i] for i in a[0]], [parents[i] for i in a[0]]
     assert max(cl.count(x) for x in set(cl)) <= settings.MAX_PER_CLUSTER and max(pa.count(x) for x in set(pa)) <= settings.MAX_PER_PARENT_CLUSTER
-    assert a[1]["exact_evidence_in_final"] >= 5 or a[1]["shortfall"] > 0
-    dropped = set(a[1]["dropped_for_diversity"] + a[1]["dropped_for_evidence_gate"])
+    assert a[1]["glp1_active_in_final"] >= 5 or a[1]["shortfall"] > 0
+    dropped = set(a[1]["dropped_for_diversity"] + a[1]["dropped_for_glp1_gate"])
     assert not dropped & {pool[i]["sequence"] for i in a[0]}  # dropped peptides never come back
 
 

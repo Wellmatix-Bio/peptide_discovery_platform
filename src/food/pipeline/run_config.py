@@ -15,6 +15,7 @@ FOOD_REQUIRED_WEIGHT_FILES = [
     "aggregation_predictor_v1/feature_columns.json",
     "synthesis_feasibility_predictor_v1/svm.pkl",
     "bitterness_predictor_v1/classification_thresholds.json",
+    "glp1_activity_predictor_v1/lofo_ensemble.pt",
 ]
 
 

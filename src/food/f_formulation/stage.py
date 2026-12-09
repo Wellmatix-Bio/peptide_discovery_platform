@@ -13,9 +13,6 @@ UNKNOWN = "UNKNOWN"
 UNDEFINED = "UNDEFINED"
 UNSUPPORTED_MODIFICATION = "UNSUPPORTED_MODIFICATION"
 
-# MARK: HYDROLYSATE
-# PURIFIED_PEPTIDE, HYDROLYSATE = "purified_peptide", "hydrolysate"
-# INGREDIENT_TYPES = (PURIFIED_PEPTIDE, HYDROLYSATE)
 PURIFIED_PEPTIDE = "purified_peptide"
 INGREDIENT_TYPES = (PURIFIED_PEPTIDE,)
 
@@ -358,8 +355,6 @@ def _measured_solubility(measurements: dict) -> MeasuredSolubility | None:
     return None if None in (value, ph, temperature) else MeasuredSolubility(value, ph, temperature)
 
 
-# MARK: HYDROLYSATE
-# SCOPE_INGREDIENT, SCOPE_TARGET_PEPTIDE = "ingredient", "target_peptide_only"  # what a sequence-based result describes: a purified peptide ingredient is the peptide; a hydrolysate is a mixture
 SCOPE_INGREDIENT = "ingredient"  # what a sequence-based result describes: the purified peptide ingredient
 MATRIX_COLUMNS = ("Tablet", "Capsule", "Powder", "Drink")
 TEST_REQUIRED, INPUT_REQUIRED = "Test required", "Input required"
@@ -385,9 +380,6 @@ def comparison_matrix(sections: dict, material: str | None, screening: dict, exp
     What none of them supports is Unknown with the test or input it needs. An experimental result describes the
     ingredient tested. An experimental assessment is {attribute, outcome (the user's own words), qc (Pending, Pass or Fail), is_test_data, format (optional: all formats when absent)}, as in Module E;
     only real data with QC Pass is used."""
-    # MARK: HYDROLYSATE
-    # target = " (target peptide only)" if material != PURIFIED_PEPTIDE else ""
-    # prefix = "Target peptide: " if material != PURIFIED_PEPTIDE else ""
     target, prefix = "", ""
     row = lambda attribute, cells, evidence: {"attribute": attribute, "cells": dict(zip(MATRIX_COLUMNS, cells)),  # noqa: E731
                                               "evidence": dict(zip(MATRIX_COLUMNS, evidence if isinstance(evidence, list) else [evidence] * 4))}  # one per cell, or one for the whole row
@@ -436,24 +428,10 @@ def assess_formulation(ingredient_data: dict, dose_mg: float | None, formulation
     ph, temperature = fp.get("ph"), fp.get("temperature_c")
     material, sequence = ingredient_data.get("material_type"), ingredient_data.get("sequence")
     n_term, c_term = ingredient_data.get("n_terminus") or "FREE", ingredient_data.get("c_terminus") or "FREE"
-    # MARK: HYDROLYSATE
-    # hydrolysate = material == HYDROLYSATE
-    # scope = SCOPE_INGREDIENT if material == PURIFIED_PEPTIDE else SCOPE_TARGET_PEPTIDE
     scope = SCOPE_INGREDIENT
     measured = _measured_solubility(measurements)
-    # MARK: HYDROLYSATE
-    # predicted = None if hydrolysate else _solubility_prediction(screening)  # the model scores one peptide, not the mixture a hydrolysate is
     predicted = _solubility_prediction(screening)
-    # MARK: HYDROLYSATE
-    # calculated = ingredient_data.get("calculated_peptide_content") or {}
     purity = ingredient_data.get("purity")
-    # MARK: HYDROLYSATE
-    # if measurements.get("peptide_content_pct") is not None:
-    #     delivery_inputs, content, content_basis = {"dose_mg": dose}, measurements["peptide_content_pct"], "MEASURED"
-    # elif hydrolysate:
-    #     delivery_inputs, content, content_basis = {"dose_mg": dose, "peptide_content_pct": calculated.get("pct")}, calculated.get("pct"), calculated.get("basis")
-    # else:
-    #     delivery_inputs, content, content_basis = {"dose_mg": dose, "purity": purity}, purity, "ENTERED"
     delivery_inputs, content, content_basis = {"dose_mg": dose, "purity": purity}, purity, "ENTERED"
 
     sections = {

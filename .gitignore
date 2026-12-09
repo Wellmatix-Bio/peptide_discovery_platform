@@ -230,3 +230,7 @@ src/food/a_proteins/library/data/source_records.csv
 model_store/bitterness_predictor_v1/
 tests/unit/test_bitterness_predictor.py
 tests/unit/pipeline/test_food_bitterness_adapter.py
+
+# Private GLP-1 implementation supplied in the worker image.
+/model_store/glp1_activity_predictor_v1/predictor.py
+/scripts/export_glp1_activity_model.py

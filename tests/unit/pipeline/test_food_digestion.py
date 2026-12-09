@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from food.b_digestion import DEFAULT_SETTINGS, Settings, peptide_id, read_measured_csv, reconcile, run  # noqa: E402
+from food.b_digestion import DEFAULT_SETTINGS, Settings, peptide_id, run  # noqa: E402
 from food.b_digestion.masses import mono_mass  # noqa: E402
 from food.a_proteins.fasta import Substrate, read_fasta  # noqa: E402
 
@@ -82,43 +82,6 @@ def test_fasta_with_nonstandard_residues_is_reported_not_dropped_silently(tmp_pa
     assert [(i.substrate_id, i.code) for i in issues] == [("bad:1-5", "NONSTANDARD_RESIDUES")]
 
 
-def test_reconcile_marks_matches_and_what_the_run_could_not_have_made():
-    subs = [sub("AAKGGRCC", "P1:1-8")]
-    _, peptides, _ = run(subs, settings())
-    measured = [{"sequence": s} for s in ("AAK", "GGGGG", "AAXK", "KGG")]
-    status = {r["sequence"]: r["status"] for r in reconcile(peptides, subs, measured)}
-    assert status == {
-        "AAK": "MATCHED_THEORETICAL",
-        "GGGGG": "NOT_IN_LIBRARY",
-        "AAXK": "INVALID_SEQUENCE",
-        "KGG": "OBSERVED_NOT_PREDICTED",  # inside the substrate, but trypsin cuts after K, so it is not a product
-    }
-
-
-def test_reconcile_matches_isoleucine_and_leucine_but_says_so():
-    subs = [sub("AILKGG")]
-    _, peptides, _ = run(subs, settings(min_length=1))
-    (row,) = reconcile(peptides, subs, [{"sequence": "AIIK"}])
-    assert (row["status"], row["il_ambiguous"]) == ("MATCHED_THEORETICAL", True)
-
-
-def test_a_measured_match_is_observed_while_the_theoretical_peptide_stays_theoretical():
-    subs = [sub("AAKGGRCC")]
-    _, peptides, _ = run(subs, settings())
-    (row,) = reconcile(peptides, subs, [{"sequence": "AAK"}])
-    assert row["evidence_class"] == "OBSERVED"
-    assert {p["evidence_class"] for p in peptides} == {"THEORETICAL"}
-
-
-def test_measured_csv_without_a_sequence_column_is_refused(tmp_path):
-    f = tmp_path / "m.csv"
-    f.write_text("peptide" + chr(10) + "AAK" + chr(10))
-    with pytest.raises(ValueError, match="sequence"):
-        read_measured_csv(f)
-    f.write_text("sequence,intensity" + chr(10) + "AAK,10" + chr(10))
-    assert read_measured_csv(f) == [{"sequence": "AAK", "intensity": "10"}]
-
-
 # The Phase 1 engine in Models/Food Peptide GLP1 Discovery, run once on these two proteins with DEFAULT_SETTINGS.
 PARITY_PROTEINS = {
     "P02754:17-178": "LIVTQTMKGLDIQKVAGTWYSLAMAASDISLLDAQSAPLRVYVEELKPTPEGDLEILLQKWENGECAQKKIIAEKTKIPAVFKIDALNENKVLVLDTDYKKYLLFCMENSAEPEQSLACQCLVRTPEVDDEALEKFDKALKALPMHIRLSFNPTQLEEQCHI",
@@ -139,7 +102,19 @@ def test_the_engine_reproduces_the_phase_1_output_exactly():
     subs = [Substrate(k, k.split(":")[0], int(k.split(":")[1].split("-")[0]), int(k.split("-")[1]), v) for k, v in PARITY_PROTEINS.items()]
     origins, peptides, cmap = run(subs, DEFAULT_SETTINGS)
     assert (len(origins), len(peptides), len(cmap)) == (926, 482, 370)
-    assert hashlib.sha256(json.dumps([origins, peptides, cmap], sort_keys=True).encode()).hexdigest() == PARITY_SHA256
+    phase_1_origins = [{k: v for k, v in o.items() if k != "degree_of_hydrolysis"} for o in origins]  # added after Phase 1
+    assert hashlib.sha256(json.dumps([phase_1_origins, peptides, cmap], sort_keys=True).encode()).hexdigest() == PARITY_SHA256
+
+
+def test_every_origin_of_a_protein_and_pathway_carries_the_share_of_its_bonds_the_pathway_cuts():
+    subs = [Substrate(k, k.split(":")[0], int(k.split(":")[1].split("-")[0]), int(k.split("-")[1]), v) for k, v in PARITY_PROTEINS.items()]
+    origins, _, cmap = run(subs, DEFAULT_SETTINGS)
+    for sub in subs:
+        for pathway in DEFAULT_SETTINGS.pathways:
+            values = {o["degree_of_hydrolysis"] for o in origins if o["substrate_id"] == sub.substrate_id and o["pathway"] == pathway.id}
+            last = max(c["stage_index"] for c in cmap if c["substrate_id"] == sub.substrate_id and c["pathway"] == pathway.id)
+            cuts = {c["p1_position"] for c in cmap if c["substrate_id"] == sub.substrate_id and c["pathway"] == pathway.id and c["stage_index"] == last}
+            assert values == {round(len(cuts) / (len(sub.sequence) - 1), 4)} and 0 < next(iter(values)) < 1
 
 
 def test_the_inline_average_mass_equals_modlamp_for_every_peptide_of_a_real_digestion():

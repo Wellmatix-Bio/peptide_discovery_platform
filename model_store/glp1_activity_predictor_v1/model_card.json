@@ -1,0 +1,15 @@
+{
+  "model_name": "glp1_activity_predictor_v1",
+  "task": "binary classification of short peptides as raising GLP-1 secretion or not; P(active) in [0, 1], not calibrated",
+  "output": "p_glp1, p_min and p_max (lowest and highest individual estimate), n_models",
+  "status": "Not validated; feeds the food pipeline's GLP-1 gate and one ranking objective",
+  "weights_dir": "model_store/model_weights/glp1_activity_predictor_v1",
+  "input": "20 uppercase standard amino acids; any length is scored and the applicability of the length is reported separately",
+  "limitations": [
+    "Trained on a small set of labelled peptides; the uncertainty of its performance is wide.",
+    "Not compared with length-only or source-only baselines under the same validation; earlier work found a comparable sequence-only model not clearly better than them when whole studies were held out.",
+    "p_glp1 is not calibrated, and the spread between p_min and p_max is not a confidence interval.",
+    "A prediction from sequence, not a measurement: it is never merged with measured evidence.",
+    "Trained on cell-based secretion assays of peptides, not on foods or mixtures."
+  ]
+}

@@ -7,6 +7,7 @@ biology shortlist and the reference controls. The code is run on the same inputs
 from __future__ import annotations
 
 import csv
+from collections import Counter
 import hashlib
 import json
 import sys
@@ -21,6 +22,7 @@ from food.c_discovery import settings  # noqa: E402
 from food.c_discovery.evidence import EvidenceLookup, load_evidence  # noqa: E402
 from food.c_discovery.ranking import ranking, shortlist  # noqa: E402
 from food.c_discovery.screening import checks, screening  # noqa: E402
+from food.c_discovery.screening.screening import jaccard, kmers  # noqa: E402
 
 FIX = Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1"
 #: md5 of labeled_peptides_v1.csv recorded by the last Phase 1 screening run (screening_run.json).
@@ -107,7 +109,7 @@ def numeric(rows: list[dict]) -> list[dict]:
     """The pool as the stage held it: the objective and tie-break columns as numbers, everything else as text."""
     cols = set(RUN["objectives_used"]) | set(settings.TIEBREAK)
     # the gate flag is Phase 1's own gate (any match with a positive or mixed effect), so the unchanged Pareto selection is compared like for like
-    return [{**{k: (float(v) if k in cols and v != "" else v) for k, v in r.items()}, "evidence_gate_passed": r["evidence_gate"] == "direct"} for r in rows]
+    return [{**{k: (float(v) if k in cols and v != "" else v) for k, v in r.items()}, "glp1_gate_passed": r["evidence_gate"] == "direct"} for r in rows]
 
 
 def test_ranking_picks_the_same_peptides_in_the_same_order_as_phase_1():
@@ -115,9 +117,9 @@ def test_ranking_picks_the_same_peptides_in_the_same_order_as_phase_1():
     objs = RUN["objectives_used"]
     clusters = ranking.cluster([c["sequence"] for c in pool])
     parents = [shortlist.first_parent_cluster(c) for c in pool]
-    chosen, gate, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, settings.MIN_EXACT_EVIDENCE)
+    chosen, gate, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, settings.MIN_GLP1_ACTIVE)
     assert [pool[i]["sequence"] for i in chosen] == [r["sequence"] for r in RANKED]
-    assert gate["exact_evidence_in_final"] == RUN["selection"]["direct_in_final"]
+    assert gate["glp1_active_in_final"] == RUN["selection"]["direct_in_final"]
     assert gate["shortfall"] == RUN["selection"]["shortfall"]
     assert per["n_fronts"] == RUN["n_pareto_fronts"]
     assert int(clusters.max()) == RUN["n_clusters"]
@@ -137,7 +139,7 @@ def test_the_rationale_keeps_phase_1_wording_apart_from_the_evidence_sentences()
     objs = RUN["objectives_used"]
     clusters = ranking.cluster([c["sequence"] for c in pool])
     parents = [shortlist.first_parent_cluster(c) for c in pool]
-    chosen, _, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, settings.MIN_EXACT_EVIDENCE)
+    chosen, _, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, settings.MIN_GLP1_ACTIVE)
     best = {o: max(c[o] for c in pool) for o in objs}
     for k, c in enumerate(pool):
         c["cluster"], c["n_fronts"], c["pareto_front"] = int(clusters[k]), per["n_fronts"], per["pareto_front"][k]
@@ -157,19 +159,18 @@ EVIDENCE_TYPE_OF_MATCH = {"exact": "EXACT_SEQUENCE", "contains": "CONTAINS_REFER
 
 
 def test_the_biology_shortlist_rule_changed_on_purpose_so_it_no_longer_equals_phase_1_but_keeps_its_properties():
-    """Phase 1 took one peptide per family, at most 4 designed and at most 2 'exploratory' ones, 8 in all. The platform lists every peptide whose evidence is an exact, contains or
-    contained-in relationship, leaves off those a model calls unfavourable, and keeps one per family and at most 4 designed, up to 10. Here Phase 1's ranked list is run through it."""
-    rows = [{**r, "evidence_type": EVIDENCE_TYPE_OF_MATCH[r["evidence_match"]], "evidence_gate_passed": r["evidence_gate"] == "direct"} for r in RANKED]
+    """Phase 1 took one peptide per family, at most 4 designed and at most 2 'exploratory' ones, 8 in all. The platform takes the top of the Pareto ranking in rank order whatever its
+    evidence, leaves off those a model calls unfavourable and near-duplicates of a peptide already chosen, and keeps at most 3 per family and at most 4 designed, up to 10. Phase 1's ranked list is run through it."""
+    rows = [{**r, "evidence_type": EVIDENCE_TYPE_OF_MATCH[r["evidence_match"]], "glp1_gate_passed": r["evidence_gate"] == "direct"} for r in RANKED]
     got = shortlist.make_shortlist(rows)
-    by_id = {r["peptide_id"]: r for r in rows}
     assert 0 < len(got) <= settings.SHORTLIST_SIZE == 10
     assert [int(g["rank"]) for g in got] == sorted(int(g["rank"]) for g in got) and [g["shortlist_position"] for g in got] == list(range(1, len(got) + 1))
-    assert len({g["parent_family"] for g in got}) == len(got) and sum(g["origin_type"] == "SYNTHETIC_DESIGN" for g in got) <= settings.SHORTLIST_MAX_SYNTHETIC
-    for g in got:
-        r = by_id[g["peptide_id"]]
-        assert (r["evidence_type"] in settings.SHORTLIST_EVIDENCE and r["evidence_direction"] in ("positive", "mixed") or r["origin_type"] != "SYNTHETIC_DESIGN" and r["evidence_type"] in settings.SHORTLIST_EVIDENCE_DIGESTED and (r["evidence_direction"] == "positive" or shortlist.majority_positive(r))) and not shortlist.unfavourable_calls(r)
+    assert max(Counter(g["parent_family"] for g in got).values()) <= settings.SHORTLIST_MAX_PER_FAMILY and sum(g["origin_type"] == "SYNTHETIC_DESIGN" for g in got) <= settings.SHORTLIST_MAX_SYNTHETIC
+    kmer_sets = [kmers(g["sequence"]) for g in got]
+    assert all(jaccard(a, b) < settings.SHORTLIST_SIMILARITY for i, a in enumerate(kmer_sets) for b in kmer_sets[i + 1:])  # no two are near-duplicates
     reasons = {d["peptide_id"]: d for d in shortlist.shortlist_decisions(rows)}  # a peptide the rule left off has a stated reason
     assert all(d["reason"] for d in reasons.values()) and {g["peptide_id"] for g in got} == {i for i, d in reasons.items() if d["shortlisted"]}
+    assert not any(d["reason"].startswith("not eligible") for d in reasons.values())  # evidence is no condition
 
 
 def test_the_reference_controls_match_phase_1():

@@ -1,34 +1,26 @@
 """The protein facts that saved candidates leave out.
 
-A parent origin names its protein by id; the protein's own facts (version, checksum, food source, allergen flag, chain ends) are saved once per run in `proteins.json`
-and put back on load. A run saved before `proteins.json` existed still carries them inside each parent, and is left as it is. Needs no pipeline code, so the API can use it.
+A parent origin names its protein by id; the protein's own facts (version, checksum, food source, allergen flag, chain ends) are saved once per run in the run's `Protein` entities
+(`proteins.jsonl`) and put back on load. A run saved without them still carries the facts inside each parent, and is left as it is. Needs no pipeline code, so the API can use it.
 """
 
 from __future__ import annotations
 
-import json
+from food.shared.run_store import read_proteins
 
-from common import storage
-
-PROTEINS_FILE = "proteins.json"
-#: ParentOrigin field -> the attribute of the run's protein record it copies.
-PROTEIN_FACTS = {"protein_version": "version", "protein_checksum": "checksum", "food_source": "food_source", "allergen_source": "allergen_source",
+#: ParentOrigin field -> the attribute of the run's Protein entity it copies.
+PROTEIN_FACTS = {"protein_version": "sequence_version", "protein_checksum": "sequence_checksum", "food_source": "food_source", "allergen_source": "allergen_flag",
                  "protein_n_terminus": "n_terminus", "protein_c_terminus": "c_terminus"}
 
 
-def protein_facts(proteins) -> dict[str, dict]:
-    """{protein id: the facts a parent origin would carry}; a chain end that is empty is None, as on the parent."""
-    return {p.substrate_id: {field: (getattr(p, attr) or None) if attr.endswith("terminus") else getattr(p, attr) for field, attr in PROTEIN_FACTS.items()} for p in proteins}
-
-
-def write_protein_facts(run_dir: str, proteins) -> None:
-    storage.write_text(storage.join(run_dir, PROTEINS_FILE), json.dumps(protein_facts(proteins)))
-
-
 def load_protein_facts(run_dir: str) -> dict[str, dict]:
-    """The run's saved protein facts; empty for a run saved before they were kept separately."""
-    path = storage.join(run_dir, PROTEINS_FILE)
-    return json.loads(storage.read_text(path)) if storage.exists(path) else {}
+    """{protein id: the facts a parent origin carries}, from the run's saved proteins; empty when it has none."""
+    return {p.protein_id: {field: getattr(p, attr) for field, attr in PROTEIN_FACTS.items()} for p in read_proteins(run_dir)}
+
+
+def load_protein_clusters(run_dir: str) -> dict[str, dict]:
+    """{protein id: {cluster, source, protein_family}} once the worker has clustered the run's proteins; a protein it has not reached is absent."""
+    return {p.protein_id: {"cluster": p.cluster, "source": p.cluster_source, "protein_family": p.protein_family} for p in read_proteins(run_dir) if p.cluster}
 
 
 def restore_parent_facts(candidates: list[dict], facts: dict[str, dict]) -> list[dict]:
@@ -41,7 +33,7 @@ def restore_parent_facts(candidates: list[dict], facts: dict[str, dict]) -> list
 
 
 def parent_summary(parents: list[dict], clusters: dict[str, dict]) -> dict:
-    """Counts for a peptide's parent list: origins, distinct proteins, the clusters of those proteins and the pathways and food sources; `clusters` is protein_clusters.json's `clusters` map."""
+    """Counts for a peptide's parent list: origins, distinct proteins, the clusters of those proteins and the pathways and food sources; `clusters` is `load_protein_clusters`' map."""
     proteins = list(dict.fromkeys(p["protein_id"] for p in parents))
     counts: dict[tuple, int] = {}
     for protein in proteins:

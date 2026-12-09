@@ -46,16 +46,16 @@ def test_no_field_name_python_value_or_internal_code_is_printed_on_any_page(doss
     text = " ".join(pages([dossier]))
     for banned in ("True", "False", "None", "net_charge", "evidence_basis", "gut_survival", "uncut_bond_fraction", "pareto", "DIGESTION_DERIVED", "SYNTHETIC_DESIGN", "THEORETICAL",
                    "predicted_", "_sites", "md5", "generator", "seed", "uncalibrated", "limit_product", "in_domain", "trypsin_only", "gastric_to_intestinal", "SEQUENCE_SIMILARITY",
-                   "EXACT_SEQUENCE", "CONTAINS_REFERENCE", "CONTAINED_IN_REFERENCE", "NO_EVIDENCE", "FINAL_PRODUCT", "INTERMEDIATE_PRODUCT", "evidence_type", "evidence_gate", "Direct evidence"):
+                   "EXACT_SEQUENCE", "CONTAINS_REFERENCE", "CONTAINED_IN_REFERENCE", "NO_EVIDENCE", "FINAL_PRODUCT", "INTERMEDIATE_PRODUCT", "evidence_type", "glp1_gate", "Direct evidence"):
         assert banned not in text, banned
 
 
 def test_the_evidence_is_typed_sourced_and_says_what_it_applies_to():
     text = pages([DESIGNED])[2]
-    assert "This peptide: sequence similarity" in text and "Source of that evidence" in text and "Evidence gate: not passed" in text
+    assert "This peptide: sequence similarity" in text and "Source of that evidence" in text and "GLP-1 gate: not passed" in text
     assert "Its template (shown, not transferred)" in text and "not proof of GLP-1 activity" in text
     exact = pages([build_dossier(next(r for r in ROWS if r["sequence"] == "IPAVFK"), CONTROLS)])[2]
-    assert "This peptide: exact sequence" in exact and "Evidence gate: passed" in exact and "Its template" not in exact
+    assert "This peptide: exact sequence" in exact and "GLP-1 gate: passed" in exact and "Its template" not in exact
 
 
 def test_a_designed_peptide_says_it_is_designed_and_shows_template_edits_and_reference_in_words():
@@ -90,9 +90,7 @@ def test_the_cut_positions_and_what_the_uncut_bond_fraction_is_not_are_stated():
 
 def test_the_comparison_materials_are_named_and_the_controls_stay_on_the_shared_page():
     text = pages([DESIGNED])[2]
-    # MARK: HYDROLYSATE
-    # assert "Parent proteins" in text and "Parent hydrolysates to prepare" in text and "not existing records" in text and "Template fragment" in text
-    assert "Parent proteins" in text and "Parent hydrolysates to prepare" not in text and "Template fragment" in text
+    assert "Parent proteins" in text and "Template fragment" in text
     assert "Reference peptide the design was steered toward" in text and "DLVDK" not in text
 
 

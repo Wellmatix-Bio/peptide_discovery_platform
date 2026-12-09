@@ -324,7 +324,7 @@ export interface paths {
         };
         /**
          * Get Food Run Proteins
-         * @description The proteins a food run used, from its saved proteins.fasta, with their food source, allergen-source flag and cluster where the run has recorded them. Available as soon as the run is accepted.
+         * @description The proteins a food run used, as saved: identity, food source, the library's record where the sequence matched it, the cluster once the worker has assigned it, and the supplier fields. Available as soon as the run is accepted.
          */
         get: operations["get_food_run_proteins_api_v1_jobs_food__job_id__proteins_get"];
         put?: never;
@@ -1450,7 +1450,7 @@ export interface components {
             fasta?: string | null;
             /**
              * Job Id
-             * @description Run mode: the job id of a food run; its proteins (the run's saved proteins.fasta) are digested.
+             * @description Run mode: the job id of a food run; its proteins (as saved when the run was accepted) are digested.
              */
             job_id?: string | null;
             /**
@@ -1621,19 +1621,24 @@ export interface components {
             allergen_source?: boolean | null;
             /**
              * Fasta
-             * @description Upload mode: the proteins as FASTA text. Every record is checked; a record that fails is reported in `rejected`. A record that is exactly a library protein gets the library's family and allergen-source flag.
+             * @description Upload mode: the proteins as FASTA text. A record with no sequence, a residue outside the 20 standard ones or a header range that does not fit its sequence is dropped, and so is a later record with a sequence already seen (see `rejected`). Each kept protein gets an id (PRT-0001, PRT-0002, ...) and is compared with the library by its sequence: an exact match fills the library's family, allergen flag, version and the rest of its record; a protein that is not in the library is kept with those fields empty.
              */
             fasta?: string | null;
             /**
              * Food Source
-             * @description Upload mode: food source of the proteins whose header carries no FS=.
+             * @description Upload mode: required with a FASTA. The food source of the proteins whose header carries no FS= and that no protein edit gives one.
              */
             food_source?: string | null;
             /**
              * Library Proteins
-             * @description Library mode: substrate ids from GET /api/v1/food/library/proteins to run instead of a FASTA. Their family, allergen-source flag and release come from the library.
+             * @description Library mode: substrate ids from GET /api/v1/food/library/proteins to run instead of a FASTA. Each becomes a protein of the run (PRT-0001, ...) with the library's own record.
              */
             library_proteins?: string[] | null;
+            /**
+             * Protein Edits
+             * @description Fields to set on individual proteins before the run starts (see FoodProteinEdit); at most one edit per protein.
+             */
+            protein_edits?: components["schemas"]["FoodProteinEdit"][] | null;
             /**
              * Request Id
              * @description Caller's name for the run.
@@ -1644,7 +1649,7 @@ export interface components {
         FoodCreateResponse: {
             /**
              * Accepted
-             * @description Protein records that passed QC and enter the run.
+             * @description Proteins that enter the run.
              */
             accepted: number;
             /**
@@ -1656,13 +1661,8 @@ export interface components {
             /** Job Id */
             job_id: string;
             /**
-             * Library Matches
-             * @description Upload mode: each record against the library. A record that is not in the library is not rejected; it is reported here as not_in_library.
-             */
-            library_matches?: components["schemas"]["FoodLibraryMatch"][];
-            /**
              * Rejected
-             * @description QC issues: errors skip a record, warnings keep it.
+             * @description Upload records that did not become a protein: an error drops a record (no sequence, a non-standard residue, a header range that does not fit), a warning names a duplicate sequence that was left out. `id` is `record N`, the record's position in the FASTA.
              */
             rejected?: components["schemas"]["FoodRejection"][];
             /** Request Id */
@@ -1685,7 +1685,7 @@ export interface components {
             };
             /**
              * Comparison Materials
-             * @description Parent proteins, the hydrolysates they define, and reference peptides to compare with.
+             * @description Parent proteins and reference peptides to compare with.
              */
             comparison_materials?: {
                 [key: string]: unknown;
@@ -1706,7 +1706,7 @@ export interface components {
             };
             /**
              * Evidence
-             * @description The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the evidence gate.
+             * @description The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the GLP-1 gate.
              */
             evidence?: {
                 [key: string]: unknown;
@@ -1966,7 +1966,7 @@ export interface components {
         FoodJobResultsResponse: {
             /**
              * Clusters
-             * @description How each protein's cluster was assigned: notes and the number of proteins per source.
+             * @description How each protein's cluster was assigned: the number of proteins per source (family, sequence or protein_id).
              */
             clusters?: {
                 [key: string]: unknown;
@@ -1991,20 +1991,13 @@ export interface components {
             };
             /**
              * Gate
-             * @description Evidence gate and diversity report of the selection, including any shortfall.
+             * @description GLP-1 gate and diversity report of the selection, including any shortfall.
              */
             gate?: {
                 [key: string]: unknown;
             };
             /** Job Id */
             job_id: string;
-            /**
-             * Library
-             * @description How the proteins relate to the food protein library: the mode (upload or library), the library release, and for an upload each record's match (exact_sequence, accession_sequence_differs or not_in_library).
-             */
-            library?: {
-                [key: string]: unknown;
-            };
             /** N Final */
             n_final?: number | null;
             /**
@@ -2020,7 +2013,7 @@ export interface components {
             pipeline: "food";
             /**
              * Protein Qc
-             * @description FASTA records that were skipped or warned about.
+             * @description Upload records that did not become a protein (an error drops a record, a warning names a duplicate sequence that was left out): record position, protein_id (always null), severity, code, message and the record's FASTA header.
              */
             protein_qc?: {
                 [key: string]: unknown;
@@ -2034,7 +2027,7 @@ export interface components {
             };
             /**
              * Ranking Summary
-             * @description How the run narrowed its candidates: the stage counts, the hard rules and what they removed, the objectives, the selection and tie-break rules, the evidence gate and the caps, with the peptides each dropped. A value an older run did not record is null.
+             * @description How the run narrowed its candidates: the stage counts, the hard rules and what they removed, the objectives, the selection and tie-break rules, the GLP-1 gate and the caps, with the peptides each dropped. A value an older run did not record is null.
              */
             ranking_summary?: {
                 [key: string]: unknown;
@@ -2055,30 +2048,6 @@ export interface components {
             shortlist?: components["schemas"]["FoodRankedPeptide"][];
             /** Status */
             status: string;
-        };
-        /** FoodLibraryMatch */
-        FoodLibraryMatch: {
-            /** Allergen Source */
-            allergen_source?: boolean | null;
-            /**
-             * Id
-             * @description The uploaded record's id.
-             */
-            id: string;
-            /** Library Substrate Id */
-            library_substrate_id?: string | null;
-            /**
-             * Message
-             * @default
-             */
-            message: string;
-            /** Protein Family */
-            protein_family?: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "exact_sequence" | "accession_sequence_differs" | "not_in_library";
         };
         /**
          * FoodProductionInputs
@@ -2101,6 +2070,63 @@ export interface components {
             purity?: components["schemas"]["FoodQuantity"] | null;
             /** @description Fraction (0 to 1) of the theoretical yield that is released. */
             release_efficiency?: components["schemas"]["FoodQuantity"] | null;
+        };
+        /**
+         * FoodProteinEdit
+         * @description Fields to set on one protein of the run before it starts. In upload mode it names the record by its 1-based position in the FASTA and may set any field below;
+         *     in library mode it names the library protein by id and may set only supplier, lot_id, price_per_g and available_mass_mg (the rest is the library's record).
+         *     A field set here wins over the header and the library; a field left out is not changed.
+         */
+        FoodProteinEdit: {
+            /** Accession */
+            accession?: string | null;
+            /**
+             * Available Mass Mg
+             * @description Not typed yet: stored as given.
+             */
+            available_mass_mg?: unknown;
+            /** C Terminus */
+            c_terminus?: string | null;
+            /** Food Source */
+            food_source?: string | null;
+            /**
+             * Kind
+             * @description For example chain or propeptide.
+             */
+            kind?: string | null;
+            /**
+             * Library Id
+             * @description Library mode: the id of the library protein.
+             */
+            library_id?: string | null;
+            /** Lot Id */
+            lot_id?: string | null;
+            /**
+             * N Terminus
+             * @description FREE, or a code such as SIGNAL_CLEAVED.
+             */
+            n_terminus?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Precursor End */
+            precursor_end?: number | null;
+            /**
+             * Precursor Start
+             * @description Residue 1 of the sequence in the UniProt entry.
+             */
+            precursor_start?: number | null;
+            /**
+             * Price Per G
+             * @description Not typed yet: stored as given.
+             */
+            price_per_g?: unknown;
+            /**
+             * Record
+             * @description Upload mode: the position of the record in the FASTA, counting from 1.
+             */
+            record?: number | null;
+            /** Supplier */
+            supplier?: string | null;
         };
         /** FoodQuantity */
         FoodQuantity: {
@@ -2141,7 +2167,7 @@ export interface components {
             digestion_product_type?: string | null;
             /**
              * Evidence
-             * @description Evidence for the candidate: evidence_type (EXACT_SEQUENCE, CONTAINS_REFERENCE, CONTAINED_IN_REFERENCE, SEQUENCE_SIMILARITY or NO_EVIDENCE), the evidence peptide and its source, and whether the evidence gate passed; for a designed peptide the template's evidence under template_* keys, never transferred to the candidate.
+             * @description Evidence for the candidate: evidence_type (EXACT_SEQUENCE, CONTAINS_REFERENCE, CONTAINED_IN_REFERENCE, SEQUENCE_SIMILARITY or NO_EVIDENCE), the evidence peptide and its source, and whether the GLP-1 gate passed; for a designed peptide the template's evidence under template_* keys, never transferred to the candidate.
              */
             evidence?: {
                 [key: string]: unknown;
@@ -2232,7 +2258,7 @@ export interface components {
             shortlist_position?: number | null;
             /**
              * Shortlist Reason
-             * @description Why the peptide is on the shortlist or not: not eligible (its evidence), left off (a model calls it unfavourable), skipped (same family or designed-peptide limit) or not needed (list full).
+             * @description Why the peptide is on the shortlist or not: left off (a model calls it unfavourable), skipped (same family, a near-duplicate or the designed-peptide limit) or not needed (list full).
              */
             shortlist_reason?: string | null;
         };
@@ -2275,28 +2301,78 @@ export interface components {
             };
             record: components["schemas"]["ReviewRecord"];
         };
-        /** FoodRunProtein */
+        /**
+         * FoodRunProtein
+         * @description One protein of the run: its saved record without the sequence, and the sequence's length.
+         */
         FoodRunProtein: {
             /** Accession */
-            accession: string;
+            accession?: string | null;
             /**
-             * Allergen Source
-             * @description True or false when the library or the upload says so, null when not established.
+             * Allergen Flag
+             * @description True or false when the library matched the protein, or the upload said so; null when not established. Null is not false.
              */
-            allergen_source?: boolean | null;
+            allergen_flag?: boolean | null;
+            /** Available Mass Mg */
+            available_mass_mg?: unknown;
+            /** C Terminus */
+            c_terminus: string;
             /**
              * Cluster
              * @description The protein's cluster in this run, once the worker has assigned them.
              */
             cluster?: string | null;
+            /**
+             * Cluster Source
+             * @description family, sequence or protein_id.
+             */
+            cluster_source?: string | null;
             /** Food Source */
-            food_source?: string | null;
+            food_source: string;
+            /** Ingested At */
+            ingested_at: string;
+            /** Kind */
+            kind?: string | null;
             /** Length */
             length: number;
+            /** Lot Id */
+            lot_id?: string | null;
+            /** N Terminus */
+            n_terminus: string;
+            /** Name */
+            name?: string | null;
+            /** Organism */
+            organism?: string | null;
+            /** Precursor End */
+            precursor_end: number;
+            /** Precursor Start */
+            precursor_start: number;
+            /** Price Per G */
+            price_per_g?: unknown;
             /** Protein Family */
             protein_family?: string | null;
-            /** Protein Id */
+            /**
+             * Protein Id
+             * @description PRT-0001, numbered in input order after duplicates were left out.
+             */
             protein_id: string;
+            /** Reviewed */
+            reviewed?: boolean | null;
+            /**
+             * Sequence Checksum
+             * @description SHA-256 of the sequence: the library match key and the duplicate check.
+             */
+            sequence_checksum: string;
+            /** Sequence Version */
+            sequence_version?: string | null;
+            /** Source Status */
+            source_status?: string | null;
+            /** Supplier */
+            supplier?: string | null;
+            /** Taxon Id */
+            taxon_id?: number | null;
+            /** Uniprot Release */
+            uniprot_release?: string | null;
         };
         /** FoodRunProteinsResponse */
         FoodRunProteinsResponse: {
@@ -2304,7 +2380,7 @@ export interface components {
             job_id: string;
             /**
              * Proteins
-             * @description The proteins the run used, in the order of its FASTA.
+             * @description The proteins the run used, in the order they entered it.
              */
             proteins?: components["schemas"]["FoodRunProtein"][];
         };
@@ -4220,6 +4296,10 @@ export interface components {
         };
         /** ValidationError */
         ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */

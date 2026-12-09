@@ -9,11 +9,11 @@ import uuid
 from datetime import datetime, timezone
 
 from common import storage
+from food.shared.run_store import PEPTIDES_FILE
 from food.shared.entities import AssayResult, AssayResultInput, ValidationApproval, ValidationApprovalInput, replicate_counts
 
 ASSAYS_FILE = "assays.json"
 APPROVALS_FILE = "validation_approvals.json"  # {peptide id: [approval, ...]}, kept apart from the assay results
-RANKED_FILE = ("candidates", "s07_food_ranking_decision.jsonl")  # the run's ranked peptides: the ids a result may be recorded for
 MAX_ATTEMPTS = 5
 
 
@@ -30,7 +30,7 @@ class ConcurrentUpdate(RuntimeError):
 
 
 def _ranked_ids(run_dir: str) -> set[str]:
-    return {json.loads(line)["id"] for line in storage.read_text(storage.join(run_dir, *RANKED_FILE)).splitlines() if line.strip()}
+    return {json.loads(line)["id"] for line in storage.read_text(storage.join(run_dir, PEPTIDES_FILE)).splitlines() if line.strip()}  # the run's ranked peptides: the ids a result may be recorded for
 
 
 def add_assay_result(run_dir: str, peptide_id: str, fields: AssayResultInput | dict) -> AssayResult:

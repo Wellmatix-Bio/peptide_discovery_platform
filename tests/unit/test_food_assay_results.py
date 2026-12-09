@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from common import storage  # noqa: E402
 from food.e_validation import stage  # noqa: E402
 from food.e_validation.stage import ConcurrentUpdate, UnknownPeptide, add_assay_result, assay_results  # noqa: E402
+from food.shared.run_store import write_ranked_peptides  # noqa: E402
 
 RESULT = {"material": "Purified peptide", "endpoint": "Active GLP-1", "outcome": "Positive", "concentration": 10, "unit": "\u00b5M", "cell_model": "STC-1", "replicates": 3, "qc": "Pass",
           "is_test_data": False}
@@ -21,9 +22,8 @@ RESULT = {"material": "Purified peptide", "endpoint": "Active GLP-1", "outcome":
 
 @pytest.fixture
 def run_dir(tmp_path):
-    (tmp_path / "candidates").mkdir()
     ranked = [{"id": "PEP-1", "sequence": "AAK", "evidence_class": "THEORETICAL"}, {"id": "PEP-2", "sequence": "GGR", "evidence_class": "THEORETICAL"}]
-    (tmp_path / "candidates" / "s07_food_ranking_decision.jsonl").write_text("".join(json.dumps(c) + "\n" for c in ranked), encoding="utf-8")
+    write_ranked_peptides(str(tmp_path), ranked)
     (tmp_path / "candidates_final.json").write_text(json.dumps(ranked, indent=2), encoding="utf-8")
     return str(tmp_path)
 
@@ -33,7 +33,7 @@ def assays(run_dir):
 
 
 def test_a_result_is_stored_in_assays_json_under_the_peptides_id_and_no_candidate_file_changes(run_dir):
-    files = {p: Path(run_dir, p).read_text(encoding="utf-8") for p in ("candidates_final.json", "candidates/s07_food_ranking_decision.jsonl")}
+    files = {p: Path(run_dir, p).read_text(encoding="utf-8") for p in ("candidates_final.json", "peptides.jsonl", "peptide_origins.jsonl")}
     assert not Path(run_dir, "assays.json").exists()
     saved = add_assay_result(run_dir, "PEP-1", RESULT)
     assert saved.id.startswith("assay-") and saved.peptide_id == "PEP-1" and saved.recorded_at and saved.is_test_data is False
@@ -162,8 +162,6 @@ def test_a_validation_approval_rests_on_real_qc_pass_results_of_the_peptide_and_
     good = add_assay_result(run_dir, "PEP-1", RESULT)
     test = add_assay_result(run_dir, "PEP-1", {**RESULT, "is_test_data": True})
     pending = add_assay_result(run_dir, "PEP-1", {**RESULT, "qc": "Pending"})
-    # MARK: HYDROLYSATE
-    # other_material = add_assay_result(run_dir, "PEP-1", {**RESULT, "material": "Hydrolysate"})  # only "Purified peptide" is accepted now
     other_peptide = add_assay_result(run_dir, "PEP-2", RESULT)
     for bad in (test, pending, other_peptide):
         with pytest.raises(InvalidApproval):

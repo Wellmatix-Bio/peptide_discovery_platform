@@ -41,7 +41,7 @@ def fakes(monkeypatch):
 def test_the_registered_food_stages_are_built_in_order():
     setup, candidate = registry.build_food_stages(config())
     assert setup == []
-    assert [s.name for s in candidate] == ["s03_food_digestion", "s04_food_generation", "s05_food_screening", "s06_food_gut_stability", "s07_food_ranking_decision"]
+    assert [s.name for s in candidate] == ["s03_food_digestion", "s05_food_screening", "s06_food_gut_stability", "s07_food_ranking_decision"]  # designed peptides (s04_food_generation) are commented out of the registry
 
 
 def test_a_stage_missing_from_the_run_config_is_enabled(fakes):

@@ -11,10 +11,7 @@ from dataclasses import dataclass
 from food.d_production.stage import IngredientAssessment, theoretical_yield
 
 THEORETICAL, ASSUMED, MEASURED, MEASURED_INPUTS = "THEORETICAL", "ASSUMED", "MEASURED", "MEASURED_INPUTS"
-# MARK: HYDROLYSATE
-# INTACT_PROTEIN, HYDROLYSATE, PURIFIED_PEPTIDE = "intact_protein", "hydrolysate", "purified_peptide"
 INTACT_PROTEIN, PURIFIED_PEPTIDE = "intact_protein", "purified_peptide"
-# ASSAY_MATERIAL = {INTACT_PROTEIN: "Intact protein", HYDROLYSATE: "Hydrolysate", PURIFIED_PEPTIDE: "Purified peptide"}  # the `material` of an assay result
 ASSAY_MATERIAL = {PURIFIED_PEPTIDE: "Purified peptide"}  # the `material` of an assay result
 
 
@@ -31,8 +28,6 @@ class ProductionInputs:
     release_efficiency: Quantity | None = None  # fraction of the theoretical yield that is released, 0 to 1
     purification_recovery: Quantity | None = None  # fraction of the released peptide that survives purification, 0 to 1
     purity: Quantity | None = None  # mass fraction of peptide in the final purified ingredient, above 0 to 1
-    # MARK: HYDROLYSATE
-#     processing_drying_recovery: Quantity | None = None  # fraction of the protein mass that ends up as dried hydrolysate; what is lost takes its peptide with it in proportion
     protein_price_per_g: Quantity | None = None
     enzyme_price_per_g: Quantity | None = None
     enzyme_to_substrate_ratio: Quantity | None = None  # g enzyme per g protein
@@ -41,8 +36,6 @@ class ProductionInputs:
     drying_cost: Quantity | None = None  # per batch
 
     def __post_init__(self):
-        # MARK: HYDROLYSATE
-        # for name in ("release_efficiency", "purification_recovery", "purity", "processing_drying_recovery"):
         for name in ("release_efficiency", "purification_recovery", "purity"):
             q = getattr(self, name)
             if q is not None and not 0 <= q.value <= 1:
@@ -96,12 +89,6 @@ def _sum(parts: list[Value]) -> Value:
     return Value(sum(p.value for p in parts), _combine(*(p.basis for p in parts)))
 
 
-# MARK: HYDROLYSATE
-# def hydrolysate_peptide_fraction(a: IngredientAssessment, release_efficiency: Quantity | None) -> Value:
-#     """The mass fraction of the peptide in the hydrolysate: the selected pathway's yield fraction x the release efficiency. Losses in processing and drying take peptide and the rest of the material alike, so they do not change it."""
-#     return _derive(_mul(a.yield_fraction, _value(release_efficiency)), True, release_efficiency)
-#
-#
 @dataclass(frozen=True)
 class MassBalance:
     pathway: str  # the pathway whose theoretical yield is used (the selected one)
@@ -154,41 +141,6 @@ def production_cost(a: IngredientAssessment, inputs: ProductionInputs, balance: 
                 _per_g(total, balance.ingredient), _per_g(total, balance.recovered_peptide))
 
 
-# MARK: HYDROLYSATE
-# @dataclass(frozen=True)
-# class HydrolysateBalance:
-#     """The standardized hydrolysate: the protein digested and dried, not purified. Lost material takes peptide with it in proportion, so the peptide content does not depend on the recovery."""
-#     pathway: str  # the pathway whose theoretical yield is used (the selected one)
-#     theoretical_yield: Value  # peptide mass, from the sequences and the pathway
-#     released_peptide: Value  # x release efficiency (the purified chain's figure)
-#     hydrolysate: Value  # dried hydrolysate: the protein mass x the processing and drying recovery
-#     peptide_in_hydrolysate: Value  # released peptide x that recovery
-#     peptide_content: Value  # mass fraction of the peptide in the hydrolysate: the yield fraction x the release efficiency
-#
-#
-# def hydrolysate_balance(a: IngredientAssessment, inputs: ProductionInputs, balance: MassBalance) -> HydrolysateBalance:
-#     recovery = inputs.processing_drying_recovery
-#     return HydrolysateBalance(
-#         balance.pathway, balance.theoretical_yield, balance.released_peptide, _derive(_mul(a.available_mass, _value(recovery)), False, recovery),
-#         _derive(_mul(balance.released_peptide.value, _value(recovery)), True, inputs.release_efficiency, recovery), hydrolysate_peptide_fraction(a, inputs.release_efficiency))
-#
-#
-# @dataclass(frozen=True)
-# class HydrolysateCost:
-#     protein: Value
-#     enzyme: Value
-#     processing: Value
-#     drying: Value
-#     total: Value  # unknown while any component is; the purification cost is not part of it
-#     per_g_ingredient: Value  # total / dried hydrolysate
-#     per_g_peptide: Value  # total / the peptide in the hydrolysate
-#
-#
-# def hydrolysate_cost(cost: Cost, balance: HydrolysateBalance) -> HydrolysateCost:
-#     total = _sum([cost.protein, cost.enzyme, cost.processing, cost.drying])
-#     return HydrolysateCost(cost.protein, cost.enzyme, cost.processing, cost.drying, total, _per_g(total, balance.hydrolysate), _per_g(total, balance.peptide_in_hydrolysate))
-#
-#
 def _per_g(cost: Value, mass_mg: Value) -> Value:
     per_g = _div(cost.value, None if mass_mg.value is None else mass_mg.value / 1000)
     return UNKNOWN if per_g is None else Value(per_g, _combine(cost.basis, mass_mg.basis))
@@ -243,27 +195,17 @@ def ingredient_types(a: IngredientAssessment, protein_sequence: str, peptide_seq
 
     Intact protein: the peptide is only encoded in it and nothing is released, so its released fraction is 0 and its encoded fraction is the share of all its copies; the cost per g of
     encoded peptide equivalent is the protein price over that share.
-    # MARK: HYDROLYSATE
-#     Hydrolysate: the protein digested and dried, not purified. Its mass is the protein mass x the processing and drying recovery (unknown without it); lost material takes peptide
-#     with it in proportion, so the peptide fraction is the yield fraction x release efficiency and the peptide it holds is the released peptide x recovery. Purification cost is left out.
     Purified peptide: the full mass balance and cost."""
     route = f"{a.production_route.pathway}: {a.release_verdict}"
     evidence = lambda material: assay_evidence(assays, peptide_id, ASSAY_MATERIAL[material])  # noqa: E731
-    # MARK: HYDROLYSATE
     # only the purified peptide is considered for now: the intact protein profile is switched off
     # encoded = Value(theoretical_yield(protein_sequence, peptide_sequence, 1.0), THEORETICAL)
     # price = inputs.protein_price_per_g
     # intact = IngredientTypeProfile(
     # INTACT_PROTEIN, None, Value(0.0, THEORETICAL), encoded, UNKNOWN, _derive(_value(price), False, price), UNKNOWN,
     # _derive(_div(_value(price), encoded.value), False, price), evidence(INTACT_PROTEIN))
-    # MARK: HYDROLYSATE
-#     h_balance = hydrolysate_balance(a, inputs, balance)
-#     h_cost = hydrolysate_cost(cost, h_balance)
-#     hydrolysate = IngredientTypeProfile(
-#         HYDROLYSATE, route, h_balance.peptide_content, UNKNOWN, Value(a.yield_fraction, THEORETICAL), h_cost.per_g_ingredient, h_cost.per_g_peptide, UNKNOWN, evidence(HYDROLYSATE))
     purified = IngredientTypeProfile(
         PURIFIED_PEPTIDE, route, UNKNOWN if inputs.purity is None else Value(inputs.purity.value, inputs.purity.basis), UNKNOWN, Value(a.yield_fraction, THEORETICAL),
         cost.per_g_ingredient, cost.per_g_peptide, UNKNOWN, evidence(PURIFIED_PEPTIDE))
-    # MARK: HYDROLYSATE
-    # return [intact, hydrolysate, purified]
+    # return [intact, purified]
     return [purified]

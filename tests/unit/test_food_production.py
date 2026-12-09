@@ -225,9 +225,6 @@ def test_ingredient_types_are_listed_side_by_side_with_their_own_assay_evidence(
     r = lambda material, outcome, qc="Pass", test=False, pid="P": SimpleNamespace(peptide_id=pid, material=material, outcome=outcome, qc=qc, is_test_data=test)  # noqa: E731
     assays = [r("Purified peptide", "Positive"), r("Purified peptide", "Negative", qc="Fail"), r("Purified peptide", "Positive", qc="Pending"), r("Purified peptide", "Positive", test=True),
               r("Purified peptide", "Positive", pid="OTHER"), r("Purified peptide", "Inconclusive")]
-    # MARK: HYDROLYSATE
-    # the hydrolysate profile and its assays are switched off; the list is the intact protein and the purified peptide
-    # MARK: HYDROLYSATE
     # the intact protein profile is switched off: the list is the purified peptide only
     (pure,) = ingredient_types(a, "GGRAAKCC", "GGR", "P", inputs, b, c, assays)
     assert pure.ingredient_type == PURIFIED_PEPTIDE and pure.peptide_fraction.value == 0.8 and pure.cost_per_g_peptide.value == c.per_g_peptide.value
@@ -244,19 +241,3 @@ def test_thermolysin_is_a_pathway_of_module_d_only():
     # thermolysin cuts before A/F/I/L/M/V (not before P) and not after D/E: AAG|LGG|AFAA releases LGG
     a = assess_ingredient("LGG", "AAGLGGAFAA", 1.0, with_options(PRODUCTION_SETTINGS, pathways=["thermolysin_only"]))
     assert a.production_route.pathway == "thermolysin_only" and a.production_route.verdict == INTACT and a.pathway_yields[0].intact_copies == 1
-
-
-# MARK: HYDROLYSATE
-# def test_the_hydrolysate_has_its_own_mass_balance_and_cost_without_purification():
-#     from food.d_production.ingredient import ASSUMED, hydrolysate_balance, hydrolysate_cost, mass_balance, production_cost
-#
-#     a = _assessed()
-#     inputs = _inputs(release_efficiency=0.5, processing_drying_recovery=0.8, protein_price_per_g=2.0, processing_cost=10.0, drying_cost=5.0, purification_cost=100.0)
-#     b = mass_balance(a, inputs)
-#     h = hydrolysate_balance(a, inputs, b)
-#     assert h.hydrolysate.value == a.available_mass * 0.8 and h.peptide_in_hydrolysate.value == b.released_peptide.value * 0.8 and h.peptide_content.value == a.yield_fraction * 0.5
-#     c = hydrolysate_cost(production_cost(a, inputs, b), h)
-#     assert c.processing.value == 10.0 and c.drying.value == 5.0 and c.total.value is None  # the enzyme price is missing: the total is unknown, never partial
-#     assert not hasattr(c, "purification")  # purification is a step of the purified peptide only
-#     none = hydrolysate_balance(a, _inputs(release_efficiency=0.5), b)
-#     assert none.hydrolysate.value is None and none.peptide_in_hydrolysate.value is None and none.peptide_content.basis == ASSUMED  # no recovery: the mass is unknown, the content is not

@@ -1,7 +1,7 @@
 """The food run's entities: typed records that the run folder stores, one file per kind (food/shared/run_store.py).
 
 Fields come from what the pipeline already produces; a record keeps any further key it was given (`extra="allow"`), so a new field of a stage is stored, not dropped.
-Peptide, PeptideOrigin and Protein are `FoodCandidate`, `ParentOrigin` and `Protein`; the run's audit log and the reviews have their own writers.
+Peptide and PeptideOrigin are `FoodPeptideCandidate` and `ParentOrigin`; the run's audit log and the reviews have their own writers.
 """
 
 from __future__ import annotations
@@ -37,13 +37,49 @@ class Protease(BaseModel):
     warning: str = ""
 
 
-class ProteinFamily(BaseModel):
-    """The family cluster a protein of the run was assigned to, and where that assignment came from."""
+class Protein(BaseModel):
+    """One protein of a run, a line of `proteins.jsonl`: what the upload or the library entry says, and what an exact library match adds."""
 
-    protein_id: str
-    cluster: str | None = None
-    source: str | None = None  # family, sequence or protein_id
+    protein_id: str  # PRT-0001, numbered in input order after deduplication
+    sequence: str
+    sequence_checksum: str  # SHA-256 of the sequence: the library match key and the duplicate check
+    ingested_at: str  # UTC time the protein entered the run
+    accession: str | None = None
+    name: str | None = None
+    kind: str | None = None  # chain, propeptide and so on
+    food_source: str
+    precursor_start: int  # residue 1 of the sequence in the UniProt entry; 1 when not known
+    precursor_end: int  # the last residue; the length when not known
+    n_terminus: str = "FREE"  # a TERMINUS_MEANING code
+    c_terminus: str = "FREE"
+    # from the library on an exact match, else empty
+    allergen_flag: bool | None = None  # None is not False
     protein_family: str | None = None
+    sequence_version: str | None = None
+    uniprot_release: str | None = None
+    organism: str | None = None
+    taxon_id: int | None = None
+    source_status: str | None = None
+    reviewed: bool | None = None
+    # set by the worker after clustering
+    cluster: str | None = None
+    cluster_source: str | None = None  # family, sequence or protein_id
+    # supplied later in the pipeline
+    supplier: str | None = None
+    lot_id: str | None = None
+    price_per_g: Any = None
+    available_mass_mg: Any = None
+
+
+class ProteinQCIssue(BaseModel):
+    """An upload record that was dropped (an error), or a duplicate that was left out (a warning)."""
+
+    record: int  # 1-based position of the record in the upload
+    protein_id: str | None = None  # empty: no protein was made from the record
+    severity: Literal["error", "warning"]
+    code: str
+    message: str
+    header: str = ""
 
 
 class FoodRun(BaseModel):
@@ -90,22 +126,6 @@ class EvidenceMatch(BaseModel):
     evidence_applies_to: str | None = None
 
 
-class RankingResult(BaseModel):
-    """What the ranking stage decided about one peptide: its objectives, applicability, rank, Pareto front, cluster and shortlist place, with the reasons."""
-
-    model_config = ConfigDict(extra="allow")
-
-    peptide_id: str
-    rank: int
-    pareto_front: int | None = None
-    n_fronts: int | None = None
-    cluster: int | None = None
-    shortlist_position: int | None = None
-    shortlist_reason: str | None = None
-    rationale: str = ""
-    limitations: str = ""
-
-
 class Measurement(BaseModel):
     """One raw reading. Technical replicates of the same biological replicate share its `biological_replicate_id`: they are not independent observations."""
 
@@ -133,8 +153,6 @@ class AssayResultInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # MARK: HYDROLYSATE
-    # material: Literal["Purified peptide", "Hydrolysate", "Intact protein"]
     material: Literal["Purified peptide"]
     endpoint: Literal["Active GLP-1", "Total GLP-1"]
     outcome: Literal["Inconclusive", "Positive", "Negative"]
@@ -144,19 +162,57 @@ class AssayResultInput(BaseModel):
     replicates: int | None = Field(default=None, ge=1)
     qc: Literal["Pending", "Pass", "Fail"]
     is_test_data: bool  # no default: a result is never silently taken as real data or as test data
-    experiment_id: str | None = Field(default=None, min_length=1, description="Groups the measurements of one experiment.")
-    material_batch_id: str | None = Field(default=None, min_length=1, description="The batch of the ingredient that was actually tested.")
-    exposure_time: float | None = Field(default=None, ge=0, description="How long the cells were exposed; with `exposure_time_unit`.")
+    experiment_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Groups the measurements of one experiment.",
+    )
+    material_batch_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="The batch of the ingredient that was actually tested.",
+    )
+    exposure_time: float | None = Field(
+        default=None,
+        ge=0,
+        description="How long the cells were exposed; with `exposure_time_unit`.",
+    )
     exposure_time_unit: Literal["min", "h"] | None = None
-    measurement_unit: str | None = Field(default=None, min_length=1, description="Unit of the GLP-1 and control measurements, e.g. pg/mL.")
-    glp1: list[Measurement] | None = Field(default=None, min_length=1, description="Raw GLP-1 readings, one entry per technical measurement.")
-    vehicle_control: list[Measurement] | None = Field(default=None, min_length=1, description="The baseline.")
-    positive_control: list[Measurement] | None = Field(default=None, min_length=1, description="Confirms the assay works.")
-    negative_control: list[Measurement] | None = Field(default=None, min_length=1, description="The negative reference.")
-    viability: list[Measurement] | None = Field(default=None, min_length=1, description="Cell viability readings; a possible cytotoxic effect.")
+    measurement_unit: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Unit of the GLP-1 and control measurements, e.g. pg/mL.",
+    )
+    glp1: list[Measurement] | None = Field(
+        default=None,
+        min_length=1,
+        description="Raw GLP-1 readings, one entry per technical measurement.",
+    )
+    vehicle_control: list[Measurement] | None = Field(
+        default=None, min_length=1, description="The baseline."
+    )
+    positive_control: list[Measurement] | None = Field(
+        default=None, min_length=1, description="Confirms the assay works."
+    )
+    negative_control: list[Measurement] | None = Field(
+        default=None, min_length=1, description="The negative reference."
+    )
+    viability: list[Measurement] | None = Field(
+        default=None,
+        min_length=1,
+        description="Cell viability readings; a possible cytotoxic effect.",
+    )
     viability_unit: str | None = Field(default=None, min_length=1)
-    identity_confirmed: bool | None = Field(default=None, description="Whether the tested material was confirmed to be what it is meant to be.")
-    assay_interference_status: Literal["None detected", "Detected", "Not tested"] | None = Field(default=None, description="Whether the material interferes with the assay readout.")
+    identity_confirmed: bool | None = Field(
+        default=None,
+        description="Whether the tested material was confirmed to be what it is meant to be.",
+    )
+    assay_interference_status: (
+        Literal["None detected", "Detected", "Not tested"] | None
+    ) = Field(
+        default=None,
+        description="Whether the material interferes with the assay readout.",
+    )
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -164,24 +220,47 @@ class AssayResultInput(BaseModel):
             raise ValueError("replicates is required without raw GLP-1 measurements")
         if (self.exposure_time is None) != (self.exposure_time_unit is None):
             raise ValueError("exposure_time and exposure_time_unit go together")
-        lists = {k: getattr(self, k) for k in ("glp1", "vehicle_control", "positive_control", "negative_control", "viability") if getattr(self, k) is not None}
+        lists = {
+            k: getattr(self, k)
+            for k in (
+                "glp1",
+                "vehicle_control",
+                "positive_control",
+                "negative_control",
+                "viability",
+            )
+            if getattr(self, k) is not None
+        }
         if any(k != "viability" for k in lists) and self.measurement_unit is None:
-            raise ValueError("measurement_unit is required with GLP-1 or control measurements")
+            raise ValueError(
+                "measurement_unit is required with GLP-1 or control measurements"
+            )
         if "viability" in lists and self.viability_unit is None:
             raise ValueError("viability_unit is required with viability measurements")
         for name, ms in lists.items():
             ids = [(m.biological_replicate_id, m.technical_replicate_id) for m in ms]
             if len(set(ids)) != len(ids):
-                raise ValueError(f"{name}: a biological and technical replicate id pair appears twice")
+                raise ValueError(
+                    f"{name}: a biological and technical replicate id pair appears twice"
+                )
         return self
 
 
 class AssayResult(AssayResultInput):
     """One assay result as stored under its peptide in the run's candidates file."""
 
-    replicates: int = Field(ge=1, description="As entered; derived from the raw GLP-1 measurements (their biological replicates) when they are given.")
-    biological_replicates: int | None = Field(default=None, description="Distinct biological replicates among the raw GLP-1 measurements; None without them.")
-    technical_measurements: dict[str, int] | None = Field(default=None, description="Technical measurements under each biological replicate id of the raw GLP-1 measurements.")
+    replicates: int = Field(
+        ge=1,
+        description="As entered; derived from the raw GLP-1 measurements (their biological replicates) when they are given.",
+    )
+    biological_replicates: int | None = Field(
+        default=None,
+        description="Distinct biological replicates among the raw GLP-1 measurements; None without them.",
+    )
+    technical_measurements: dict[str, int] | None = Field(
+        default=None,
+        description="Technical measurements under each biological replicate id of the raw GLP-1 measurements.",
+    )
     id: str
     peptide_id: str
     recorded_at: str  # UTC, set by the server
@@ -192,17 +271,20 @@ class ValidationApprovalInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # MARK: HYDROLYSATE
-    # material: Literal["Purified peptide", "Hydrolysate", "Intact protein"]
     material: Literal["Purified peptide"]
     decision: Literal["Approved", "Not approved"]
     reviewer: str = Field(min_length=1)
-    assay_result_ids: list[str] = Field(min_length=1, description="The stored results of this peptide and material the decision rests on: real data (not test data) with QC Pass.")
+    assay_result_ids: list[str] = Field(
+        min_length=1,
+        description="The stored results of this peptide and material the decision rests on: real data (not test data) with QC Pass.",
+    )
     comment: str | None = Field(default=None, min_length=1)
 
 
 class ValidationApproval(ValidationApprovalInput):
     id: str
     peptide_id: str
-    material_batch_id: str | None = None  # the preparation the cited results tested: they all name the same batch, or none; set by the server
+    material_batch_id: str | None = (
+        None  # the preparation the cited results tested: they all name the same batch, or none; set by the server
+    )
     recorded_at: str  # UTC, set by the server

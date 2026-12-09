@@ -1,4 +1,4 @@
-"""The biology shortlist rule: eligibility by evidence relationship, a model screen, one per family, at most 4 designed, up to 10, rank order, and a reason for every peptide."""
+"""The biology shortlist rule: the top of the Pareto ranking in rank order, whatever its evidence; a model screen, one per family, no near-duplicates, at most 4 designed, up to 10, and a reason for every peptide."""
 from __future__ import annotations
 
 import sys
@@ -14,8 +14,16 @@ LABELS = {"model_cytotoxicity_label": ("predicted_cytotoxic", "cytotoxic"), "mod
           "model_solubility_label": ("predicted_insoluble", "insoluble"), "model_synthesis_feasibility_label": ("predicted_difficult", "hard to synthesise")}
 
 
-def peptide(rank, family="f1", origin="DIGESTION_DERIVED", kind="CONTAINS_REFERENCE", effect="positive", **labels):
-    return {"peptide_id": f"P{rank}", "sequence": f"SEQ{rank}", "rank": rank, "origin_type": origin, "evidence_type": kind, "evidence_direction": effect, "evidence_gate_passed": kind == "EXACT_SEQUENCE",
+AA = "ACDEFGHIKLMNPQRSTVWY"
+
+
+def distinct(rank: int) -> str:
+    """A sequence per rank that shares almost no 3-mers with the others (two homopolymer runs), so only the near-duplicate tests make peptides alike."""
+    return AA[rank % 20] * 4 + AA[(rank + 7) % 20] * 4
+
+
+def peptide(rank, family="f1", origin="DIGESTION_DERIVED", kind="CONTAINS_REFERENCE", effect="positive", sequence=None, **labels):
+    return {"peptide_id": f"P{rank}", "sequence": sequence or distinct(rank), "rank": rank, "origin_type": origin, "evidence_type": kind, "evidence_direction": effect, "glp1_gate_passed": kind == "EXACT_SEQUENCE",
             "parent_clusters": f"family:{family}", "rationale": "r", "limitations": "l", **labels}
 
 
@@ -23,44 +31,10 @@ def by_id(rows):
     return {d["peptide_id"]: d for d in shortlist.shortlist_decisions(rows)}
 
 
-def test_peptides_without_an_exact_match_are_not_capped():
-    rows = [peptide(i, family=f"f{i}", kind="CONTAINS_REFERENCE") for i in range(1, 9)]
-    assert [s["rank"] for s in shortlist.make_shortlist(rows)] == list(range(1, 9))  # eight peptides, none with an exact match
-
-
-@pytest.mark.parametrize("kind", ["EXACT_SEQUENCE", "CONTAINS_REFERENCE", "CONTAINED_IN_REFERENCE"])
-def test_an_exact_contains_or_contained_in_relationship_makes_a_peptide_eligible(kind):
-    assert by_id([peptide(1, kind=kind)])["P1"]["shortlisted"]
-
-
-def test_no_evidence_is_not_eligible_and_the_reason_says_why():
-    d = by_id([peptide(1, kind="NO_EVIDENCE")])["P1"]
-    assert not d["shortlisted"] and d["reason"].startswith("not eligible")
-
-
-def test_a_digested_peptide_is_eligible_with_similarity_only_when_the_nearest_effect_is_positive():
-    assert by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="positive")])["P1"]["shortlisted"]
-    for effect in ("mixed", "negative"):
-        d = by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect=effect)])["P1"]
-        assert not d["shortlisted"] and d["reason"] == "not eligible: its evidence is sequence similarity only"
-
-
-def test_a_digested_peptide_is_also_eligible_when_most_of_its_similar_evidence_peptides_are_positive():
-    similar = lambda pos, neg, mixed=0: {"near_positive_count": pos, "near_negative_count": neg, "near_mixed_count": mixed}  # noqa: E731
-    assert by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="mixed", **similar(3, 1))])["P1"]["shortlisted"]  # 3 of 4: the nearest is mixed, the majority positive
-    assert by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="negative", **similar(2, 1))])["P1"]["shortlisted"]
-    for counts in (similar(1, 1), similar(1, 2), similar(1, 1, 1), similar(0, 0)):  # a tie, a minority and none are not a majority
-        assert not by_id([peptide(1, kind="SEQUENCE_SIMILARITY", effect="mixed", **counts)])["P1"]["shortlisted"]
-    assert not by_id([peptide(1, origin="SYNTHETIC_DESIGN", kind="SEQUENCE_SIMILARITY", effect="mixed", **similar(3, 0))])["P1"]["shortlisted"]  # a designed peptide still needs more than similarity
-
-
-def test_a_designed_peptide_is_not_eligible_with_similarity_only():
-    d = by_id([peptide(1, origin="SYNTHETIC_DESIGN", kind="SEQUENCE_SIMILARITY", effect="positive")])["P1"]
-    assert not d["shortlisted"] and d["reason"].startswith("not eligible")
-
-
-def test_a_relationship_to_a_peptide_with_a_negative_effect_is_not_eligible():
-    assert not by_id([peptide(1, effect="negative")])["P1"]["shortlisted"] and by_id([peptide(1, effect="mixed")])["P1"]["shortlisted"]
+def test_evidence_is_not_a_condition_of_the_shortlist():
+    rows = [peptide(i, family=f"f{i}", kind=kind, effect=effect) for i, (kind, effect) in enumerate(
+        [("NO_EVIDENCE", "none"), ("EXACT_SEQUENCE", "negative"), ("SEQUENCE_SIMILARITY", "mixed"), ("CONTAINS_REFERENCE", "positive")], 1)]
+    assert [s["rank"] for s in shortlist.make_shortlist(rows)] == [1, 2, 3, 4]  # no evidence, a negative match and similarity only are on the list too
 
 
 @pytest.mark.parametrize("label", list(LABELS))
@@ -75,9 +49,11 @@ def test_ige_binding_and_bitterness_do_not_exclude_a_peptide():
     assert by_id([row])["P1"]["shortlisted"]
 
 
-def test_one_peptide_per_parent_family_the_higher_ranked_wins_and_the_reason_says_so():
-    d = by_id([peptide(1, family="a"), peptide(2, family="a"), peptide(3, family="b")])
-    assert d["P1"]["shortlisted"] and not d["P2"]["shortlisted"] and "same parent protein family" in d["P2"]["reason"] and d["P3"]["shortlisted"]
+def test_at_most_three_peptides_per_parent_family_the_lower_ranked_are_skipped_and_the_reason_says_so():
+    rows = [peptide(i, family="a", sequence=s) for i, s in enumerate(["LKPTAVGHWQ", "DDEEKKRRNN", "MFWYCHNQST", "GGSSAAPPVV"], 1)] + [peptide(5, family="b", sequence="TTNNQQLLII")]
+    d = by_id(rows)
+    assert [d[f"P{i}"]["shortlisted"] for i in range(1, 6)] == [True, True, True, False, True]
+    assert d["P4"]["reason"] == "skipped: 3 higher-ranked peptides of the same parent protein family are already on the shortlist"
 
 
 def test_at_most_four_designed_peptides():
@@ -92,17 +68,24 @@ def test_the_list_holds_at_most_ten_and_the_rest_are_marked_not_needed():
     assert sum(x["shortlisted"] for x in d.values()) == 10 and d["P11"]["reason"] == "not needed: the shortlist already holds 10 peptides"
 
 
-def test_the_shortlist_is_in_rank_order_a_lower_ranked_exact_match_does_not_jump_the_queue():
-    rows = [peptide(1, family="a", kind="CONTAINS_REFERENCE"), peptide(2, family="b", kind="EXACT_SEQUENCE"), peptide(3, family="c", kind="CONTAINED_IN_REFERENCE")]
+def test_a_near_duplicate_of_a_shortlisted_peptide_is_skipped_and_the_reason_names_it():
+    rows = [peptide(1, family="a", sequence="LKPTAVGHWQ"), peptide(2, family="b", sequence="LKPTAVGHWY"), peptide(3, family="c", sequence="DDEEKKRRNN")]
+    d = by_id(rows)
+    assert d["P1"]["shortlisted"] and not d["P2"]["shortlisted"] and d["P3"]["shortlisted"]
+    assert d["P2"]["reason"] == "skipped: a near-duplicate of LKPTAVGHWQ, which is already on the shortlist"
+
+
+def test_the_shortlist_is_in_rank_order_a_lower_ranked_peptide_does_not_jump_the_queue():
+    rows = [peptide(1, family="a", kind="NO_EVIDENCE"), peptide(2, family="b", kind="EXACT_SEQUENCE"), peptide(3, family="c", kind="CONTAINED_IN_REFERENCE")]
     out = shortlist.make_shortlist(rows)
     assert [s["rank"] for s in out] == [1, 2, 3] and [s["shortlist_position"] for s in out] == [1, 2, 3]
 
 
 def test_every_ranked_peptide_gets_exactly_one_decision_with_a_reason():
-    rows = [peptide(1), peptide(2, family="x", kind="NO_EVIDENCE"), peptide(3, family="y", model_cytotoxicity_label="predicted_cytotoxic")]
+    rows = [peptide(1), peptide(2, family="x", kind="NO_EVIDENCE"), peptide(3, family="y", model_cytotoxicity_label="predicted_cytotoxic"), peptide(4, family="x")]
     decisions = shortlist.shortlist_decisions(rows)
-    assert [d["peptide_id"] for d in decisions] == ["P1", "P2", "P3"] and all(d["reason"] for d in decisions)
-    assert decisions[0]["reason"] == "on the shortlist (position 1)"
+    assert [d["peptide_id"] for d in decisions] == ["P1", "P2", "P3", "P4"] and all(d["reason"] for d in decisions)
+    assert decisions[0]["reason"] == "on the shortlist (position 1)" and decisions[1]["shortlisted"] and not decisions[2]["shortlisted"] and decisions[3]["shortlisted"]  # P4 shares P2's family, which holds fewer than 3
 
 
 def test_the_lookup_counts_the_similar_evidence_peptides_by_effect():
@@ -114,4 +97,3 @@ def test_the_lookup_counts_the_similar_evidence_peptides_by_effect():
     got = lookup.lookup("LKPTAVGHM")  # not equal to or inside any of them, and close to the first three only
     assert got["evidence_type"] == "SEQUENCE_SIMILARITY"
     assert (got["near_positive_count"], got["near_negative_count"], got["near_mixed_count"]) == (2, 1, 0) and settings.NEAR_THRESHOLD < 1
-    assert shortlist.majority_positive(got)

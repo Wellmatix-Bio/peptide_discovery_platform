@@ -2088,7 +2088,7 @@
                 "type": "null"
               }
             ],
-            "description": "Run mode: the job id of a food run; its proteins (the run's saved proteins.fasta) are digested.",
+            "description": "Run mode: the job id of a food run; its proteins (as saved when the run was accepted) are digested.",
             "title": "Job Id"
           },
           "library_proteins": {
@@ -2498,7 +2498,7 @@
                 "type": "null"
               }
             ],
-            "description": "Upload mode: the proteins as FASTA text. Every record is checked; a record that fails is reported in `rejected`. A record that is exactly a library protein gets the library's family and allergen-source flag.",
+            "description": "Upload mode: the proteins as FASTA text. A record with no sequence, a residue outside the 20 standard ones or a header range that does not fit its sequence is dropped, and so is a later record with a sequence already seen (see `rejected`). Each kept protein gets an id (PRT-0001, PRT-0002, ...) and is compared with the library by its sequence: an exact match fills the library's family, allergen flag, version and the rest of its record; a protein that is not in the library is kept with those fields empty.",
             "title": "Fasta"
           },
           "food_source": {
@@ -2511,7 +2511,7 @@
                 "type": "null"
               }
             ],
-            "description": "Upload mode: food source of the proteins whose header carries no FS=.",
+            "description": "Upload mode: required with a FASTA. The food source of the proteins whose header carries no FS= and that no protein edit gives one.",
             "title": "Food Source"
           },
           "library_proteins": {
@@ -2527,8 +2527,24 @@
                 "type": "null"
               }
             ],
-            "description": "Library mode: substrate ids from GET /api/v1/food/library/proteins to run instead of a FASTA. Their family, allergen-source flag and release come from the library.",
+            "description": "Library mode: substrate ids from GET /api/v1/food/library/proteins to run instead of a FASTA. Each becomes a protein of the run (PRT-0001, ...) with the library's own record.",
             "title": "Library Proteins"
+          },
+          "protein_edits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FoodProteinEdit"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fields to set on individual proteins before the run starts (see FoodProteinEdit); at most one edit per protein.",
+            "title": "Protein Edits"
           },
           "request_id": {
             "description": "Caller's name for the run.",
@@ -2546,7 +2562,7 @@
       "FoodCreateResponse": {
         "properties": {
           "accepted": {
-            "description": "Protein records that passed QC and enter the run.",
+            "description": "Proteins that enter the run.",
             "title": "Accepted",
             "type": "integer"
           },
@@ -2563,16 +2579,8 @@
             "title": "Job Id",
             "type": "string"
           },
-          "library_matches": {
-            "description": "Upload mode: each record against the library. A record that is not in the library is not rejected; it is reported here as not_in_library.",
-            "items": {
-              "$ref": "#/components/schemas/FoodLibraryMatch"
-            },
-            "title": "Library Matches",
-            "type": "array"
-          },
           "rejected": {
-            "description": "QC issues: errors skip a record, warnings keep it.",
+            "description": "Upload records that did not become a protein: an error drops a record (no sequence, a non-standard residue, a header range that does not fit), a warning names a duplicate sequence that was left out. `id` is `record N`, the record's position in the FASTA.",
             "items": {
               "$ref": "#/components/schemas/FoodRejection"
             },
@@ -2612,7 +2620,7 @@
           },
           "comparison_materials": {
             "additionalProperties": true,
-            "description": "Parent proteins, the hydrolysates they define, and reference peptides to compare with.",
+            "description": "Parent proteins and reference peptides to compare with.",
             "title": "Comparison Materials",
             "type": "object"
           },
@@ -2633,7 +2641,7 @@
           },
           "evidence": {
             "additionalProperties": true,
-            "description": "The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the evidence gate.",
+            "description": "The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the GLP-1 gate.",
             "title": "Evidence",
             "type": "object"
           },
@@ -3140,7 +3148,7 @@
         "properties": {
           "clusters": {
             "additionalProperties": true,
-            "description": "How each protein's cluster was assigned: notes and the number of proteins per source.",
+            "description": "How each protein's cluster was assigned: the number of proteins per source (family, sequence or protein_id).",
             "title": "Clusters",
             "type": "object"
           },
@@ -3169,19 +3177,13 @@
           },
           "gate": {
             "additionalProperties": true,
-            "description": "Evidence gate and diversity report of the selection, including any shortfall.",
+            "description": "GLP-1 gate and diversity report of the selection, including any shortfall.",
             "title": "Gate",
             "type": "object"
           },
           "job_id": {
             "title": "Job Id",
             "type": "string"
-          },
-          "library": {
-            "additionalProperties": true,
-            "description": "How the proteins relate to the food protein library: the mode (upload or library), the library release, and for an upload each record's match (exact_sequence, accession_sequence_differs or not_in_library).",
-            "title": "Library",
-            "type": "object"
           },
           "n_final": {
             "anyOf": [
@@ -3209,7 +3211,7 @@
             "type": "string"
           },
           "protein_qc": {
-            "description": "FASTA records that were skipped or warned about.",
+            "description": "Upload records that did not become a protein (an error drops a record, a warning names a duplicate sequence that was left out): record position, protein_id (always null), severity, code, message and the record's FASTA header.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -3225,7 +3227,7 @@
           },
           "ranking_summary": {
             "additionalProperties": true,
-            "description": "How the run narrowed its candidates: the stage counts, the hard rules and what they removed, the objectives, the selection and tie-break rules, the evidence gate and the caps, with the peptides each dropped. A value an older run did not record is null.",
+            "description": "How the run narrowed its candidates: the stage counts, the hard rules and what they removed, the objectives, the selection and tie-break rules, the GLP-1 gate and the caps, with the peptides each dropped. A value an older run did not record is null.",
             "title": "Ranking Summary",
             "type": "object"
           },
@@ -3258,68 +3260,6 @@
           "status"
         ],
         "title": "FoodJobResultsResponse",
-        "type": "object"
-      },
-      "FoodLibraryMatch": {
-        "properties": {
-          "allergen_source": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Allergen Source"
-          },
-          "id": {
-            "description": "The uploaded record's id.",
-            "title": "Id",
-            "type": "string"
-          },
-          "library_substrate_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Library Substrate Id"
-          },
-          "message": {
-            "default": "",
-            "title": "Message",
-            "type": "string"
-          },
-          "protein_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Protein Family"
-          },
-          "status": {
-            "enum": [
-              "exact_sequence",
-              "accession_sequence_differs",
-              "not_in_library"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "status"
-        ],
-        "title": "FoodLibraryMatch",
         "type": "object"
       },
       "FoodProductionInputs": {
@@ -3427,6 +3367,171 @@
         "title": "FoodProductionInputs",
         "type": "object"
       },
+      "FoodProteinEdit": {
+        "additionalProperties": false,
+        "description": "Fields to set on one protein of the run before it starts. In upload mode it names the record by its 1-based position in the FASTA and may set any field below;\nin library mode it names the library protein by id and may set only supplier, lot_id, price_per_g and available_mass_mg (the rest is the library's record).\nA field set here wins over the header and the library; a field left out is not changed.",
+        "properties": {
+          "accession": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accession"
+          },
+          "available_mass_mg": {
+            "description": "Not typed yet: stored as given.",
+            "title": "Available Mass Mg"
+          },
+          "c_terminus": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "C Terminus"
+          },
+          "food_source": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Food Source"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For example chain or propeptide.",
+            "title": "Kind"
+          },
+          "library_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Library mode: the id of the library protein.",
+            "title": "Library Id"
+          },
+          "lot_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Id"
+          },
+          "n_terminus": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FREE, or a code such as SIGNAL_CLEAVED.",
+            "title": "N Terminus"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "precursor_end": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precursor End"
+          },
+          "precursor_start": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Residue 1 of the sequence in the UniProt entry.",
+            "title": "Precursor Start"
+          },
+          "price_per_g": {
+            "description": "Not typed yet: stored as given.",
+            "title": "Price Per G"
+          },
+          "record": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Upload mode: the position of the record in the FASTA, counting from 1.",
+            "title": "Record"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier"
+          }
+        },
+        "title": "FoodProteinEdit",
+        "type": "object"
+      },
       "FoodQuantity": {
         "additionalProperties": false,
         "properties": {
@@ -3492,7 +3597,7 @@
           },
           "evidence": {
             "additionalProperties": true,
-            "description": "Evidence for the candidate: evidence_type (EXACT_SEQUENCE, CONTAINS_REFERENCE, CONTAINED_IN_REFERENCE, SEQUENCE_SIMILARITY or NO_EVIDENCE), the evidence peptide and its source, and whether the evidence gate passed; for a designed peptide the template's evidence under template_* keys, never transferred to the candidate.",
+            "description": "Evidence for the candidate: evidence_type (EXACT_SEQUENCE, CONTAINS_REFERENCE, CONTAINED_IN_REFERENCE, SEQUENCE_SIMILARITY or NO_EVIDENCE), the evidence peptide and its source, and whether the GLP-1 gate passed; for a designed peptide the template's evidence under template_* keys, never transferred to the candidate.",
             "title": "Evidence",
             "type": "object"
           },
@@ -3645,7 +3750,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the peptide is on the shortlist or not: not eligible (its evidence), left off (a model calls it unfavourable), skipped (same family or designed-peptide limit) or not needed (list full).",
+            "description": "Why the peptide is on the shortlist or not: left off (a model calls it unfavourable), skipped (same family, a near-duplicate or the designed-peptide limit) or not needed (list full).",
             "title": "Shortlist Reason"
           }
         },
@@ -3739,12 +3844,20 @@
         "type": "object"
       },
       "FoodRunProtein": {
+        "description": "One protein of the run: its saved record without the sequence, and the sequence's length.",
         "properties": {
           "accession": {
-            "title": "Accession",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accession"
           },
-          "allergen_source": {
+          "allergen_flag": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -3753,8 +3866,15 @@
                 "type": "null"
               }
             ],
-            "description": "True or false when the library or the upload says so, null when not established.",
-            "title": "Allergen Source"
+            "description": "True or false when the library matched the protein, or the upload said so; null when not established. Null is not false.",
+            "title": "Allergen Flag"
+          },
+          "available_mass_mg": {
+            "title": "Available Mass Mg"
+          },
+          "c_terminus": {
+            "title": "C Terminus",
+            "type": "string"
           },
           "cluster": {
             "anyOf": [
@@ -3768,7 +3888,7 @@
             "description": "The protein's cluster in this run, once the worker has assigned them.",
             "title": "Cluster"
           },
-          "food_source": {
+          "cluster_source": {
             "anyOf": [
               {
                 "type": "string"
@@ -3777,11 +3897,79 @@
                 "type": "null"
               }
             ],
-            "title": "Food Source"
+            "description": "family, sequence or protein_id.",
+            "title": "Cluster Source"
+          },
+          "food_source": {
+            "title": "Food Source",
+            "type": "string"
+          },
+          "ingested_at": {
+            "title": "Ingested At",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "length": {
             "title": "Length",
             "type": "integer"
+          },
+          "lot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Id"
+          },
+          "n_terminus": {
+            "title": "N Terminus",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "organism": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organism"
+          },
+          "precursor_end": {
+            "title": "Precursor End",
+            "type": "integer"
+          },
+          "precursor_start": {
+            "title": "Precursor Start",
+            "type": "integer"
+          },
+          "price_per_g": {
+            "title": "Price Per G"
           },
           "protein_family": {
             "anyOf": [
@@ -3795,14 +3983,92 @@
             "title": "Protein Family"
           },
           "protein_id": {
+            "description": "PRT-0001, numbered in input order after duplicates were left out.",
             "title": "Protein Id",
             "type": "string"
+          },
+          "reviewed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed"
+          },
+          "sequence_checksum": {
+            "description": "SHA-256 of the sequence: the library match key and the duplicate check.",
+            "title": "Sequence Checksum",
+            "type": "string"
+          },
+          "sequence_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sequence Version"
+          },
+          "source_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Status"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier"
+          },
+          "taxon_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxon Id"
+          },
+          "uniprot_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uniprot Release"
           }
         },
         "required": [
           "protein_id",
-          "accession",
-          "length"
+          "length",
+          "sequence_checksum",
+          "ingested_at",
+          "food_source",
+          "precursor_start",
+          "precursor_end",
+          "n_terminus",
+          "c_terminus"
         ],
         "title": "FoodRunProtein",
         "type": "object"
@@ -3814,7 +4080,7 @@
             "type": "string"
           },
           "proteins": {
-            "description": "The proteins the run used, in the order of its FASTA.",
+            "description": "The proteins the run used, in the order they entered it.",
             "items": {
               "$ref": "#/components/schemas/FoodRunProtein"
             },
@@ -7477,6 +7743,13 @@
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -8227,7 +8500,7 @@
     },
     "/api/v1/jobs/food/{job_id}/proteins": {
       "get": {
-        "description": "The proteins a food run used, from its saved proteins.fasta, with their food source, allergen-source flag and cluster where the run has recorded them. Available as soon as the run is accepted.",
+        "description": "The proteins a food run used, as saved: identity, food source, the library's record where the sequence matched it, the cluster once the worker has assigned it, and the supplier fields. Available as soon as the run is accepted.",
         "operationId": "get_food_run_proteins_api_v1_jobs_food__job_id__proteins_get",
         "parameters": [
           {

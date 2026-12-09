@@ -1,4 +1,4 @@
-"""A run's proteins from the library: the records reach the pipeline's protein record, and the run's own allergen status covers only what the records do not."""
+"""A run's proteins reach the pipeline from the saved Protein entities, with the library's record and a cluster; a run started from its config alone ingests its FASTA first."""
 
 from __future__ import annotations
 
@@ -8,44 +8,56 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from backend.worker_food.worker import load_run_proteins  # noqa: E402
+from food.a_proteins.ingest import ingest_library  # noqa: E402
 from food.a_proteins.library import library  # noqa: E402
-from food.a_proteins.fasta import Substrate  # noqa: E402
 from food.pipeline.run_config import FoodRunConfig  # noqa: E402
+from food.shared.run_store import read_protein_qc_issues, read_proteins, write_proteins  # noqa: E402
 
 L = library()
+NEW = "MKVLAAGIVGLLLAQPSAFAEQ" * 2  # not in the library
 
 
-def config(tmp_path, fasta: str, records: str | None, **kw) -> FoodRunConfig:
-    (tmp_path / "proteins.fasta").write_text(fasta, encoding="utf-8")
-    if records:
-        (tmp_path / "source_records.csv").write_text(records, encoding="utf-8")
-    return FoodRunConfig(run_id="r", artifacts_dir=str(tmp_path), model_store="m", stages={}, fasta_path=str(tmp_path / "proteins.fasta"),
-                         source_records_path=str(tmp_path / "source_records.csv") if records else "", **kw)
+def config(tmp_path, **kw) -> FoodRunConfig:
+    run_dir = tmp_path / "runs" / "t1"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    return FoodRunConfig(fasta_path=str(run_dir / "proteins.fasta"), run_id="t1", artifacts_dir=str(tmp_path), model_store="", stages={}, **kw)
 
 
-def test_library_proteins_arrive_with_family_flag_release_and_a_family_cluster(tmp_path):
-    chosen = [next(p for p in L.proteins if p.food_source == "Casein"), next(p for p in L.proteins if p.allergen_source is False)]
-    proteins, issues, notes = load_run_proteins(config(tmp_path, L.fasta_text(chosen), L.records_csv(chosen)))
-    assert issues == [] and [p.substrate_id for p in proteins] == [c.substrate_id for c in chosen]
+def test_saved_proteins_arrive_with_family_flag_release_and_a_family_cluster(tmp_path):
+    chosen = L.resolve([L.proteins[0].substrate_id, L.proteins[300].substrate_id])
+    cfg = config(tmp_path)
+    write_proteins(str(tmp_path / "runs" / "t1"), ingest_library(chosen))
+    proteins = load_run_proteins(cfg)
+    assert [p.substrate_id for p in proteins] == ["PRT-0001", "PRT-0002"]
     for p, c in zip(proteins, chosen):
-        assert (p.protein_family, p.allergen_source, p.uniprot_release, p.version, p.food_source) == (c.protein_family, c.allergen_source, c.uniprot_release, c.sequence_version, c.food_source)
-        assert p.cluster_source == "family" and p.cluster == f"family:{c.food_source}: {c.protein_family}"  # family first, within its food source
+        assert (p.protein_family, p.allergen_source, p.version, p.uniprot_release, p.food_source) == (c.protein_family, c.allergen_source, c.sequence_version, c.uniprot_release, c.food_source)
+        assert p.cluster == f"family:{c.food_source}: {c.protein_family}" and p.cluster_source == "family"
 
 
-def test_a_run_wide_allergen_status_does_not_override_a_records_flag(tmp_path):
+def test_the_clusters_are_saved_back_onto_the_proteins(tmp_path):
+    chosen = L.resolve([L.proteins[0].substrate_id])
+    write_proteins(str(tmp_path / "runs" / "t1"), ingest_library(chosen))
+    load_run_proteins(config(tmp_path))
+    (saved,) = read_proteins(str(tmp_path / "runs" / "t1"))
+    assert (saved.cluster, saved.cluster_source) == (f"family:{chosen[0].food_source}: {chosen[0].protein_family}", "family")
+    assert saved.sequence == chosen[0].sequence  # nothing else changed
+
+
+def test_a_flag_the_library_gives_is_not_overridden_by_the_runs_allergen_status(tmp_path):
     flagged_false = next(p for p in L.proteins if p.allergen_source is False)
-    proteins, _, _ = load_run_proteins(config(tmp_path, L.fasta_text([flagged_false]), L.records_csv([flagged_false]), allergen_source=True))
-    assert proteins[0].allergen_source is False  # the library's flag stands
+    write_proteins(str(tmp_path / "runs" / "t1"), ingest_library([flagged_false]))
+    (p,) = load_run_proteins(config(tmp_path, allergen_source=True))
+    assert p.allergen_source is False
 
 
-def test_an_upload_that_matched_gets_the_library_data_and_one_that_did_not_keeps_what_was_supplied(tmp_path):
-    p = next(x for x in L.proteins if x.food_source == "Whey")
-    uploads = [Substrate(substrate_id="MY-1", accession="MY-1", precursor_start=1, precursor_end=len(p.sequence), sequence=p.sequence, food_source="Whey"),
-               Substrate(substrate_id="NEW-2", accession="NEW-2", precursor_start=1, precursor_end=60, sequence="MKVLAAGIVGLLLAQPSAFAEQ" * 3, food_source="Whey")]
-    matches = L.match_upload(uploads)
-    fasta = "".join(f">{u.substrate_id} FS=Whey\n{u.sequence}\n" for u in uploads)
-    proteins, issues, _ = load_run_proteins(config(tmp_path, fasta, L.matched_records_csv(uploads, matches), allergen_source=True))
-    matched, other = proteins
-    assert (matched.protein_family, matched.allergen_source, matched.uniprot_release, matched.cluster_source) == (p.protein_family, p.allergen_source, p.uniprot_release, "family")
-    assert (other.protein_family, other.allergen_source, other.uniprot_release, other.cluster_source) == (None, True, None, "protein_id")  # the run's status, no library data
-    assert [i.code for i in issues] == ["NO_SOURCE_RECORD"] and issues[0].substrate_id == "NEW-2:1-66"  # said, as a warning, not a rejection
+def test_a_run_started_from_its_config_alone_ingests_its_fasta_first(tmp_path):
+    known = L.proteins[0]
+    cfg = config(tmp_path, food_source="Whey", allergen_source=True)
+    Path(cfg.fasta_path).write_text(f">MY-1\n{known.sequence}\n>NEW1\n{NEW}\n>BAD\nAAXGG\n", encoding="utf-8")
+    matched, unmatched = load_run_proteins(cfg)
+    assert (matched.protein_family, matched.allergen_source, matched.version) == (known.protein_family, known.allergen_source, known.sequence_version)
+    assert (unmatched.protein_family, unmatched.allergen_source, unmatched.version, unmatched.food_source) == (None, True, None, "Whey")  # the run's own status covers what the library does not
+    assert unmatched.cluster_source in ("sequence", "protein_id") and matched.cluster_source == "family"
+    run_dir = str(tmp_path / "runs" / "t1")
+    assert [p.protein_id for p in read_proteins(run_dir)] == ["PRT-0001", "PRT-0002"]
+    assert [(i.record, i.code) for i in read_protein_qc_issues(run_dir)] == [(3, "NONSTANDARD_RESIDUES")]

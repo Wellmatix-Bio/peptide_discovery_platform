@@ -13,7 +13,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Union
 from fastapi import FastAPI, HTTPException
-from google.api_core.exceptions import GoogleAPICallError, NotFound
+from google.api_core.exceptions import (
+    DeadlineExceeded,
+    GatewayTimeout,
+    GoogleAPICallError,
+    InternalServerError,
+    NotFound,
+    ServiceUnavailable,
+)
 from google.auth.exceptions import GoogleAuthError
 from pydantic import (
     BaseModel,
@@ -179,17 +186,32 @@ def job_name(job_id):
 
 
 CLAIM_WAIT_SECONDS = 60  # how long a second request waits for the first one to finish creating its job
+CLAIM_STALE_SECONDS = 300  # a claim older than this has lost its owner (a creation takes seconds), so another request may take it
+CREATE_ATTEMPTS = 3  # tries at create_custom_job when Vertex may have made the job without answering
+CREATE_RETRY_WAIT_SECONDS = 3  # lets Vertex's job list catch up before it is searched again
+#: Errors after which the job may or may not exist; any other error means Vertex refused it.
+_CREATE_UNSURE = (DeadlineExceeded, ServiceUnavailable, InternalServerError, GatewayTimeout)
+
+
+def _claim_is_open(text: str) -> bool:
+    """A claim can be taken when its owner gave up (`failed`) or has been silent too long to still be working (`creating <unix seconds>`)."""
+    if text == "failed":
+        return True
+    try:
+        return time.time() - int(text.split()[1]) > CLAIM_STALE_SECONDS
+    except (IndexError, ValueError):
+        return True  # no readable time: nothing says the owner is alive
 
 
 def _claim_request(path: str) -> bool:
-    """True when this call now owns creating the request's job, False when another call already does. A claim marked "failed" can be taken again."""
+    """True when this call now owns creating the request's job, False when another call already does."""
     try:
         text, version = storage.read_text_versioned(path)
     except FileNotFoundError:
         text, version = None, None
-    if version is not None and text != "failed":
+    if version is not None and not _claim_is_open(text):
         return False
-    return storage.write_text_if_version(path, "creating", version)  # atomic on GCS: of two simultaneous claims one gets False
+    return storage.write_text_if_version(path, f"creating {int(time.time())}", version)  # atomic on GCS: of two simultaneous claims one gets False
 
 
 def _claim_or_first_job(path: str, request_id: str, first_job):
@@ -204,10 +226,60 @@ def _claim_or_first_job(path: str, request_id: str, first_job):
     return None
 
 
+def _request_key(request_id: str) -> str:
+    """The job label that identifies a request_id exactly; the `request-id` label is lower-cased, cleaned and cut to 63 characters, so two ids can share it."""
+    return hashlib.sha256(request_id.encode()).hexdigest()[:40]
+
+
+def _live_vertex_job(client, parent: str, pipeline: str, request_id: str):
+    """The job already started for this request_id and pipeline, or None. A reply lost on its way back leaves a job the API never heard about; a finished one is not this request's job any more."""
+    labels = f'labels.request-key="{_request_key(request_id)}" AND labels.pipeline="{pipeline}"'
+    for job in client.list_custom_jobs(request={"parent": parent, "filter": labels}):
+        if job.state.name not in TERMINAL_VERTEX_STATES:
+            return job
+    return None
+
+
+def _create_or_find_vertex_job(client, parent: str, pipeline: str, request_id: str, custom_job: dict):
+    """Create the job, or find the one an earlier try already made. Searched before every try and once after the last, because a timeout does not say whether Vertex made the job."""
+    last = None
+    for attempt in range(CREATE_ATTEMPTS):
+        if attempt:
+            time.sleep(CREATE_RETRY_WAIT_SECONDS)
+        if (job := _live_vertex_job(client, parent, pipeline, request_id)) is not None:
+            return job
+        try:
+            return client.create_custom_job(parent=parent, custom_job=custom_job)
+        except _CREATE_UNSURE as exc:
+            logging.warning("create_custom_job for %s did not answer (try %d of %d): %s", request_id, attempt + 1, CREATE_ATTEMPTS, exc)
+            last = exc
+    time.sleep(CREATE_RETRY_WAIT_SECONDS)
+    if (job := _live_vertex_job(client, parent, pipeline, request_id)) is not None:
+        return job
+    raise last
+
+
 @app.post("/api/v1/jobs/create", response_model=CreateJobResponse, status_code=202)
 def create_job(request: CreateJobRequest):
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
     artifacts = required("VERTEX_ARTIFACTS_DIR")
+    staging_dir = storage.join(artifacts, "requests", request.request_id)
+    staging_config_path = storage.join(staging_dir, "config.json")
+    claim_path = storage.join(staging_dir, "claim")  # apart from the config: the worker waits for the config to not exist yet, and cannot read a marker
+
+   
+    def first_job() -> CreateJobResponse | None:
+        if not storage.exists(staging_config_path):
+            return None
+        try:
+            run_id = json.loads(storage.read_text(staging_config_path))["run_id"]
+        except (ValueError, KeyError):
+            return None  # the marker of a job still being created, or unreadable: no job name to return yet
+        return CreateJobResponse(request_id=request.request_id, job_id=f"{parent}/customJobs/{run_id}", result_path=storage.join(artifacts, "runs", run_id))
+
+    if (existing := first_job()) is not None:
+        return existing
+
     models = required("VERTEX_MODEL_STORE")
     # Each pipeline has its own seed file; the request cannot choose it.
     seeds = required(
@@ -216,8 +288,6 @@ def create_job(request: CreateJobRequest):
             "cosmetic": "SEED_CANDIDATES_FILE_COSMETIC",
         }.get(request.pipeline, "SEED_CANDIDATES_FILE")
     )
-    metabolic = request.pipeline == "metabolic"
-    cosmetic = request.pipeline == "cosmetic"
     image = required(
         {
             "metabolic": "WORKER_METABOLIC_IMAGE_URI",
@@ -235,27 +305,6 @@ def create_job(request: CreateJobRequest):
         raise HTTPException(
             503, "Artifacts, model store, and seed FASTA must use gs:// paths"
         )
-    # request_key = hashlib.sha256(request.request_id.encode()).hexdigest()
-    staging_dir = storage.join(artifacts, "requests", request.request_id)
-    staging_config_path = storage.join(staging_dir, "config.json")
-
-    # A RETRY RETURNS THE JOB THE FIRST ATTEMPT STARTED. It must not start a second one.
-    #
-    # Every job for a request_id is launched with `--config <staging_config_path>` -- one path,
-    # shared by every attempt -- and the worker waits up to 120s for that file to appear. A second
-    # create would overwrite it, and the first job could then pick up the SECOND run's config.
-    # The staging file doubles as a claim: see _claim_or_first_job.
-    def first_job() -> CreateJobResponse | None:
-        if not storage.exists(staging_config_path):
-            return None
-        try:
-            run_id = json.loads(storage.read_text(staging_config_path))["run_id"]
-        except (ValueError, KeyError):
-            return None  # the marker of a job still being created, or unreadable: no job name to return yet
-        return CreateJobResponse(request_id=request.request_id, job_id=f"{parent}/customJobs/{run_id}", result_path=storage.join(artifacts, "runs", run_id))
-
-    if (existing := first_job()) is not None:
-        return existing
     try:
         brief_stage = {
             "metabolic": "s01_metabolic_therapeutic_product_brief",
@@ -276,7 +325,7 @@ def create_job(request: CreateJobRequest):
         brief_model.model_validate(config.for_stage(brief_stage).params["brief"])
     except (ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
-    if (existing := _claim_or_first_job(staging_config_path, request.request_id, first_job)) is not None:
+    if (existing := _claim_or_first_job(claim_path, request.request_id, first_job)) is not None:
         return existing
     started = False
     custom_job = {
@@ -285,6 +334,7 @@ def create_job(request: CreateJobRequest):
             "service": "battery-ai",
             "pipeline": request.pipeline.replace("_", "-"),
             "request-id": _label_value(request.request_id),
+            "request-key": _request_key(request.request_id),
         },
         "job_spec": {
             "service_account": service_account,
@@ -320,7 +370,8 @@ def create_job(request: CreateJobRequest):
     }
     try:
         client = job_client()
-        job = client.create_custom_job(parent=parent, custom_job=custom_job)
+        # Only the claim holder gets here, so a job found by label is one an earlier attempt started and never heard back from.
+        job = _create_or_find_vertex_job(client, parent, custom_job["labels"]["pipeline"], request.request_id, custom_job)
         job_id = job.name.rsplit("/", 1)[-1]
         config.run_id = job_id
         result_path = storage.join(artifacts, "runs", job_id)
@@ -347,9 +398,9 @@ def create_job(request: CreateJobRequest):
     finally:
         if not started:
             try:
-                storage.write_text(staging_config_path, "failed")  # nothing was started: let the retry through
+                storage.write_text(claim_path, "failed")  # nothing was started: let the retry through
             except Exception:
-                logging.exception("Could not release the claim %s", staging_config_path)
+                logging.exception("Could not release the claim %s", claim_path)
     return CreateJobResponse(
         request_id=request.request_id,
         job_id=job.name,
@@ -440,24 +491,9 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
 
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
     artifacts = required("VERTEX_ARTIFACTS_DIR")
-    models = required("VERTEX_MODEL_STORE")
-    image = required("WORKER_IMMUNO_IMAGE_URI")
-    service_account = required("WORKER_SERVICE_ACCOUNT")
-    machine_type = required("MACHINE_TYPE")
-    accelerator_type = required("ACCELERATOR_TYPE")
-    accelerator_count = int(required("ACCELERATOR_COUNT"))
-    if not all(storage.is_gcs_path(p) for p in (artifacts, models)):
-        raise HTTPException(503, "Artifacts and model store must use gs:// paths")
-    # The worker runs with DEV_MODE=false (set in the job below), so it downloads every model from this bucket.
-    # Refuse now if the bucket is the placeholder or lacks a model, rather than failing the GPU job minutes in.
-    if "TODO-bucket" in models:
-        raise HTTPException(503, "VERTEX_MODEL_STORE is still the placeholder; set it to the bucket that holds the model weights")
-    missing = [f for f in REQUIRED_WEIGHT_FILES if not storage.exists(storage.join(models, f))]
-    if missing:
-        raise HTTPException(503, f"Model weights missing from {models}: {', '.join(missing)}")
-
     # Its own staging folder, so a request_id shared with another pipeline cannot return that pipeline's job.
     staging_config_path = storage.join(artifacts, "requests", "immunomodulation", request.request_id, "config.json")
+    claim_path = storage.join(artifacts, "requests", "immunomodulation", request.request_id, "claim")
 
     # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
     def first_job() -> ImmunoCreateResponse | None:
@@ -477,13 +513,30 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
 
     if (existing := first_job()) is not None:
         return existing
-    if (existing := _claim_or_first_job(staging_config_path, request.request_id, first_job)) is not None:
+
+    models = required("VERTEX_MODEL_STORE")
+    image = required("WORKER_IMMUNO_IMAGE_URI")
+    service_account = required("WORKER_SERVICE_ACCOUNT")
+    machine_type = required("MACHINE_TYPE")
+    accelerator_type = required("ACCELERATOR_TYPE")
+    accelerator_count = int(required("ACCELERATOR_COUNT"))
+    if not all(storage.is_gcs_path(p) for p in (artifacts, models)):
+        raise HTTPException(503, "Artifacts and model store must use gs:// paths")
+    # The worker runs with DEV_MODE=false (set in the job below), so it downloads every model from this bucket.
+    # Refuse now if the bucket is the placeholder or lacks a model, rather than failing the GPU job minutes in.
+    if "TODO-bucket" in models:
+        raise HTTPException(503, "VERTEX_MODEL_STORE is still the placeholder; set it to the bucket that holds the model weights")
+    missing = [f for f in REQUIRED_WEIGHT_FILES if not storage.exists(storage.join(models, f))]
+    if missing:
+        raise HTTPException(503, f"Model weights missing from {models}: {', '.join(missing)}")
+
+    if (existing := _claim_or_first_job(claim_path, request.request_id, first_job)) is not None:
         return existing
     started = False
 
     custom_job = {
         "display_name": f"ai-peptide-discovery-immuno-{request.request_id[:12]}",
-        "labels": {"service": "battery-ai", "pipeline": "immunomodulation", "request-id": _label_value(request.request_id)},
+        "labels": {"service": "battery-ai", "pipeline": "immunomodulation", "request-id": _label_value(request.request_id), "request-key": _request_key(request.request_id)},
         "job_spec": {
             "service_account": service_account,
             "worker_pool_specs": [
@@ -509,7 +562,7 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
     }
     try:
         client = job_client()
-        job = client.create_custom_job(parent=parent, custom_job=custom_job)
+        job = _create_or_find_vertex_job(client, parent, "immunomodulation", request.request_id, custom_job)
         job_id = job.name.rsplit("/", 1)[-1]
         result_path = storage.join(artifacts, "runs", job_id)
         config = ImmunoRunConfig(run_id=job_id, artifacts_dir=artifacts, model_store=models, peptides=peptides, batch_size=_immuno_batch_size())
@@ -531,9 +584,9 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
     finally:
         if not started:
             try:
-                storage.write_text(staging_config_path, "failed")  # nothing was started: let the retry through
+                storage.write_text(claim_path, "failed")  # nothing was started: let the retry through
             except Exception:
-                logging.exception("Could not release the claim %s", staging_config_path)
+                logging.exception("Could not release the claim %s", claim_path)
     return ImmunoCreateResponse(
         request_id=request.request_id, job_id=job.name, result_path=result_path, accepted=len(peptides), rejected=rejected
     )

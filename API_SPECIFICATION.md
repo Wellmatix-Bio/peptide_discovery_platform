@@ -227,6 +227,8 @@ since reusing one shares the request-path config with earlier jobs.
 A 202 means submission and config publication succeeded, not that the pipeline
 finished. The response has no separate `run_id` field.
 
+A repeated `request_id` (a retry, or two calls at once) returns the first job instead of starting another; the existing job is looked up before the request is validated. Of two simultaneous first calls, one creates the job and the other waits up to 60 seconds for it and returns the same job, or gets `409` if it is still being created after that. The same applies to `POST /api/v1/jobs/immunomodulation/create`.
+
 ## Check job status
 
 `GET /api/v1/jobs/{job_id}/status`
@@ -496,6 +498,7 @@ Errors use `{"detail": "message"}` or FastAPI's validation-error list under
 | HTTP status | Create | Status check |
 |---|---|---|
 | `404` | Not applicable | Job not found |
+| `409` | The job for this `request_id` is still being created by another call; retry shortly | Not applicable |
 | `422` | Invalid request, stage parameters, brief, or unsupported hemolysis version | Invalid job resource name |
 | `502` | Google API or config-publication failure or missing credentials | Google API failure |
 | `503` | Missing server settings or configured paths not using GCS | Missing server settings |

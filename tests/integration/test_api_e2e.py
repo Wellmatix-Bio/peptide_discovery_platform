@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import NotFound, ServiceUnavailable
+import time
+
+from google.api_core.exceptions import DeadlineExceeded, InvalidArgument, NotFound, ServiceUnavailable
 from backend.api_e2e import api
 from backend.worker_e2e.worker import load_job_config
 from schemas.stage_configs import resolve_params
@@ -42,7 +44,7 @@ def service(monkeypatch):
     # checkout has no .env, so only DEV_MODE is forwarded and the container_spec
     # env assertion in test_create_submits_worker_readable_json fails. Left failing
     # deliberately: see docs/BASELINE.md, "Open questions for the backend owner".
-    objects, calls = {}, []
+    objects, calls, listed = {}, [], []  # `listed`: what Vertex says already exists for the request
     job = SimpleNamespace(
         name=JOB,
         state=SimpleNamespace(name="JOB_STATE_RUNNING"),
@@ -54,13 +56,16 @@ def service(monkeypatch):
             "container_spec"
         ]["args"][1]
         if not calls:
-            assert objects.get(path) == "creating"  # Only the claim marker is there until the real config is published after submission.
+            assert path not in objects  # The worker waits for this file: it must not exist until the real config is published after submission.
+            assert objects[path.rsplit("/", 1)[0] + "/claim"].startswith("creating ")
         calls.append(kwargs)
         return job
 
     sdk = SimpleNamespace(
         create_custom_job=create,
         get_custom_job=lambda **kw: job,
+        list_custom_jobs=lambda request: listed,
+        listed=listed,
         cancel_custom_job=lambda **kw: calls.append(kw),
     )
     monkeypatch.setattr(api, "job_client", lambda: sdk)
@@ -348,8 +353,9 @@ def test_missing_job(service):
     assert client.get(f"/api/v1/jobs/{JOB}/status").status_code == 404
 
 
-def test_submit_failure_is_not_reported_as_success(service):
+def test_submit_failure_is_not_reported_as_success(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)  # the create is tried three times, with a wait between
 
     def failed(**kwargs):
         raise ServiceUnavailable("unavailable")
@@ -512,11 +518,135 @@ def test_retrying_a_request_returns_the_first_job_and_starts_no_second_one(servi
     assert again.json()["job_id"] == JOB
 
 
+def test_a_retry_is_answered_before_any_setting_check(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    first = client.post("/api/v1/jobs/create", json=payload)
+    assert first.status_code == 202
+    monkeypatch.delenv("WORKER_IMAGE_URI")
+    again = client.post("/api/v1/jobs/create", json=payload)
+    assert again.status_code == 202 and again.json() == first.json()
+    assert len(calls) == 1
+
+
+def _vertex_job(name, state):
+    return SimpleNamespace(name=name, state=SimpleNamespace(name=state))
+
+
+def test_a_job_the_first_attempt_started_but_never_reported_is_adopted_not_duplicated(service):
+    """The reply to create_custom_job was lost: Vertex has the job, the API has no config for it."""
+    client, sdk, job, objects, calls, payload = service
+    lost = "projects/123/locations/us-central1/customJobs/789"
+    sdk.listed.append(_vertex_job(lost, "JOB_STATE_PENDING"))
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert response.status_code == 202 and response.json()["job_id"] == lost
+    assert calls == []
+    assert json.loads(objects["gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"])["run_id"] == "789"
+
+
+def test_a_finished_job_with_the_same_request_id_is_not_adopted(service):
+    client, sdk, job, objects, calls, payload = service
+    sdk.listed.append(_vertex_job("projects/123/locations/us-central1/customJobs/789", "JOB_STATE_CANCELLED"))
+    assert client.post("/api/v1/jobs/create", json=payload).json()["job_id"] == JOB
+    assert len(calls) == 1
+
+
+def test_the_job_carries_an_exact_key_for_its_request_id(service):
+    client, sdk, job, objects, calls, payload = service
+    client.post("/api/v1/jobs/create", json=payload)
+    assert calls[0]["custom_job"]["labels"]["request-key"] == api._request_key(payload["request_id"])
+
+
+def test_a_claim_whose_owner_went_silent_is_taken_over(service):
+    """A creator that died after claiming: its claim is old, so the next request takes it and makes the job."""
+    client, sdk, job, objects, calls, payload = service
+    claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
+    objects[claim] = f"creating {int(time.time()) - api.CLAIM_STALE_SECONDS - 1}"
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert response.status_code == 202 and response.json()["job_id"] == JOB
+    assert len(calls) == 1
+
+
+def test_a_stale_claim_finds_the_job_its_dead_owner_left_behind(service):
+    client, sdk, job, objects, calls, payload = service
+    claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
+    objects[claim] = "creating 1"
+    left = "projects/123/locations/us-central1/customJobs/789"
+    sdk.listed.append(_vertex_job(left, "JOB_STATE_RUNNING"))
+    assert client.post("/api/v1/jobs/create", json=payload).json()["job_id"] == left
+    assert calls == []
+
+
+def test_a_claim_with_no_readable_time_can_be_taken():
+    assert api._claim_is_open("creating") and api._claim_is_open("creating abc") and api._claim_is_open("failed")
+    assert not api._claim_is_open(f"creating {int(time.time())}")
+
+
+def test_a_create_that_timed_out_after_vertex_made_the_job_returns_that_job(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    made = "projects/123/locations/us-central1/customJobs/789"
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        sdk.listed.append(_vertex_job(made, "JOB_STATE_PENDING"))  # Vertex made it; the answer is lost
+        raise DeadlineExceeded("no answer")
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert response.status_code == 202 and response.json()["job_id"] == made
+    assert len(calls) == 1
+
+
+def test_a_create_that_failed_before_vertex_made_anything_is_tried_again(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    attempts = []
+
+    def create(**kwargs):
+        attempts.append(kwargs)
+        if len(attempts) < 3:
+            raise ServiceUnavailable("try again")
+        return job
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert response.status_code == 202 and response.json()["job_id"] == JOB
+    assert len(attempts) == 3
+
+
+def test_a_create_that_never_answers_stops_after_three_tries_and_releases_the_claim(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    attempts = []
+
+    def create(**kwargs):
+        attempts.append(kwargs)
+        raise DeadlineExceeded("no answer")
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
+    assert len(attempts) == api.CREATE_ATTEMPTS
+    assert objects["gs://test/artifacts/requests/" + payload["request_id"] + "/claim"] == "failed"
+
+
+def test_a_create_that_vertex_refused_is_not_tried_again(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    attempts = []
+
+    def create(**kwargs):
+        attempts.append(kwargs)
+        raise InvalidArgument("bad job")
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
+    assert len(attempts) == 1
+
+
 def test_a_request_whose_first_attempt_is_still_creating_waits_then_409s(service, monkeypatch):
     """A claim with no job behind it (a creator still running, or one that died) must not let a second job through."""
     client, sdk, job, objects, calls, payload = service
-    staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
-    objects[staging] = "creating"
+    claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
+    objects[claim] = f"creating {int(time.time())}"
     monkeypatch.setattr(api, "CLAIM_WAIT_SECONDS", 0)
     monkeypatch.setattr(api.time, "sleep", lambda s: None)
     assert client.post("/api/v1/jobs/create", json=payload).status_code == 409
@@ -526,7 +656,8 @@ def test_a_request_whose_first_attempt_is_still_creating_waits_then_409s(service
 def test_a_second_request_gets_the_job_the_first_finishes_creating(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
     staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
-    objects[staging] = "creating"
+    claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
+    objects[claim] = f"creating {int(time.time())}"
 
     def first_attempt_finishes(seconds):
         objects[staging] = json.dumps({"run_id": "456"})
@@ -539,6 +670,7 @@ def test_a_second_request_gets_the_job_the_first_finishes_creating(service, monk
 
 def test_a_failed_first_attempt_releases_the_claim_for_the_retry(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
+    claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
     staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
 
     def write(path, data):
@@ -548,8 +680,8 @@ def test_a_failed_first_attempt_releases_the_claim_for_the_retry(service, monkey
 
     monkeypatch.setattr(api.storage, "write_text", write)
     assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
-    assert objects[staging] == "failed"
-    assert api._claim_request(staging)
+    assert objects[claim] == "failed" and staging not in objects
+    assert api._claim_request(claim)
 
 
 def test_an_unfinished_run_is_tagged_from_the_stage_when_the_config_is_missing(service):

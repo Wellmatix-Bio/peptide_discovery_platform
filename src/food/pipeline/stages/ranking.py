@@ -1,9 +1,8 @@
-"""s07_food_ranking_decision: derived scores, GLP-1-gated Pareto selection, rationale, biology shortlist and reference controls.
+"""s07_food_ranking_decision: derived scores, GLP-1-gated Pareto selection, rationale, biology shortlist.
 
 Ported from Phase 1 `7. AI Screening and Ranking/run.py` (after the model stage). No weighted total: objectives are compared by Pareto dominance, each model score is
 its own objective, and an out-of-domain model does not veto a peptide. The GLP-1 gate passes a peptide the GLP-1 activity model calls active (its own label, in scope of the model);
-MIN_GLP1_ACTIVE of them are wanted in the final set. The model is not validated: its output is a prediction, never merged with the evidence matches, which stay an objective.
-A designed peptide is looked up as itself; its template's evidence is never transferred to it.
+MIN_GLP1_ACTIVE of them are wanted in the final set. The model is not validated: its output is a prediction, never merged with anything else. The evidence lookup is not used in the ranking.
 """
 from __future__ import annotations
 
@@ -13,7 +12,6 @@ from common.logging import get_logger
 from pipeline.base import CandidateStage, RunContext
 from food.c_discovery import settings
 from food.b_digestion.explain import explain_candidates
-from food.c_discovery.evidence import load_evidence
 from food.c_discovery.ranking import ranking, shortlist
 from food.c_discovery.screening import checks
 from schemas.candidate import Candidate
@@ -61,10 +59,9 @@ def derive(row: dict, models: dict[str, dict], ready: set[str]) -> dict:
         row[obj] = round(val, 3) if val == val else np.nan
         row[f"{obj}_basis"], row[f"{obj}_flagged_models"] = basis, flagged
     row["glp1_gate_passed"] = passes_gate(row, models)
-    row["applicability_evidence"] = checks.evidence_applicability(row)
     row["applicability_stability"] = checks.stability_applicability(row)
-    row["applicability_overall"] = checks.worst([row["applicability_evidence"], row["applicability_stability"]] + model_app)
-    dims = {"evidence": row["applicability_evidence"], "stability": row["applicability_stability"],
+    row["applicability_overall"] = checks.worst([row["applicability_stability"]] + model_app)
+    dims = {"stability": row["applicability_stability"],
             **{n: row.get(f"applicability_{n}", "not_run") for n in MODEL_OBJECTIVES}}
     row["coverage"] = checks.coverage(dims)
     row["applicability_assessed"] = f"{sum(v != 'not_run' for v in dims.values())} of {len(dims)}"  # overall = worst of these only
@@ -74,21 +71,19 @@ def derive(row: dict, models: dict[str, dict], ready: set[str]) -> dict:
     return row
 
 
-def limitations(row: dict, n_evidence: int, missing_models: list[str]) -> str:
+def limitations(row: dict, missing_models: list[str]) -> str:
     text = (f"models not run: {', '.join(missing_models) or 'none'}; the uncut-bond fraction comes from Expasy protease rules (pepsin pH 1.3, trypsin, "
             "chymotrypsin low specificity): a hypothesis with no kinetics, abundance or intestinal exposure, and it does not measure survival in the gut; "
-            f"safety/developability exclude out-of-domain models (see *_flagged_models); a model that did not run is never counted as a pass; evidence = sequence lookup against "
-            f"{n_evidence} labelled peptides (a sequence relationship, not proof of GLP-1 activity; no match means no data, not inactive; positives are mostly of unverified food origin); "
-            "prior-art alert is not a freedom-to-operate opinion")
+            f"safety/developability exclude out-of-domain models (see *_flagged_models); a model that did not run is never counted as a pass; "
+            "the GLP-1 activity model is a prediction and is not validated")
     if row["origin_type"] == "SYNTHETIC_DESIGN":
-        text += ("; SYNTHETIC_DESIGN: its own sequence is looked up for evidence, its template's evidence is shown separately and is not transferred to it, "
-                 "similarity to the guide is shown, not scored, activity of the edit is untested, and it is not food-approved")
+        text += ("; SYNTHETIC_DESIGN: similarity to the guide is shown, not scored, activity of the edit is untested, and it is not food-approved")
     return text
 
 
-def rank_pool(rows: list[dict], n_final: int, n_evidence: int, ready: set[str]) -> tuple[list[dict], dict, dict]:
+def rank_pool(rows: list[dict], n_final: int, ready: set[str]) -> tuple[list[dict], dict, dict]:
     """(ranked rows in rank order, GLP-1-gate report, run facts). `rows` are derived rows of the model-stage pool."""
-    wanted = settings.OBJECTIVES + [f"model_{n}_score" for n in MODEL_OBJECTIVES if n in ready] + ["evidence"]  # evidence last
+    wanted = settings.OBJECTIVES + [f"model_{n}_score" for n in MODEL_OBJECTIVES if n in ready]
     objs = [o for o in wanted if all(o in r and not np.isnan(r[o]) for r in rows)]
     dropped = [o for o in wanted if o not in objs]
     clusters = ranking.cluster([r["sequence"] for r in rows])
@@ -103,7 +98,7 @@ def rank_pool(rows: list[dict], n_final: int, n_evidence: int, ready: set[str]) 
         r = dict(rows[i])
         r["rank"] = rank
         r["rationale"] = ranking.rationale(r, objs, best)
-        r["limitations"] = limitations(r, n_evidence, [n for n in r["predictions_not_run"].split(";") if n])
+        r["limitations"] = limitations(r, [n for n in r["predictions_not_run"].split(";") if n])
         final.append(r)
     return final, gate, {"objectives_used": objs, "objectives_unavailable": dropped, "n_pareto_fronts": per["n_fronts"], "n_clusters": int(clusters.max())}
 
@@ -114,13 +109,13 @@ class FoodRankingDecision(CandidateStage):
     produces = {"ranking"}
 
     def run(self, candidates: list[Candidate], config: StageConfig, ctx: RunContext) -> list[Candidate]:
-        self.shortlist, self.controls, self.gate, self.facts, self.digestion_warnings = [], [], {}, {}, []
+        self.shortlist, self.gate, self.facts, self.digestion_warnings = [], {}, {}, []
         if not candidates:
             return []
         ready = {n for c in candidates for n in c.predictions.get("models", {})}
         rows = [derive(flat_row(c), c.predictions.get("models", {}), ready) for c in candidates]
-        final, self.gate, self.facts = rank_pool(rows, settings.FINAL_COUNT, len(load_evidence()), ready)
-        self.shortlist, self.controls = shortlist.make_shortlist(final), shortlist.reference_controls()
+        final, self.gate, self.facts = rank_pool(rows, settings.FINAL_COUNT, ready)
+        self.shortlist = shortlist.make_shortlist(final)
         position = {r["peptide_id"]: r["shortlist_position"] for r in self.shortlist}
         reason = {d["peptide_id"]: d["reason"] for d in shortlist.shortlist_decisions(final)}
         by_id = {c.id: c for c in candidates}

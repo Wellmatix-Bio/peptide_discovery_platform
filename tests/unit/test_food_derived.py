@@ -9,7 +9,7 @@ import pytest
 from food.b_digestion.settings import DEFAULT_SETTINGS
 from food.shared import run_store
 from food.shared.derived import ORIGIN_DERIVED, PEPTIDE_DERIVED, restore_derived, without_derived
-from food.shared.entities import Protein
+from food.shared.module_entities import Protein
 from food.shared.io import FoodBoundaryWriter, load_ranked_candidates
 from food.shared.candidate import FoodPeptideCandidate, ParentOrigin
 

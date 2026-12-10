@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.api_e2e import api
 from food.pipeline.run_config import FoodRunConfig
-from food.shared.entities import Protein, ProteinQCIssue
+from food.shared.module_entities import Protein, ProteinQCIssue
 from food.shared.run_store import read_protein_qc_issues, read_ranked_peptides, write_protein_qc_issues, write_proteins, write_ranked_peptides
 
 URL = "/api/v1/jobs/food/create"
@@ -332,20 +332,11 @@ def test_results_list_the_ranked_peptides_with_their_traceability_and_limits(fin
         == {"pepsin", "trypsin", "chymotrypsin"}
         and "does not measure survival" in first["cleavage"]["statement"]
     )
-    assert (
-        first["evidence"]["evidence_type"] == "SEQUENCE_SIMILARITY"
-        and first["evidence"]["evidence_applies_to"] == "CANDIDATE"
-        and first["evidence"]["glp1_gate_passed"] is False
-    )
-    assert (
-        first["evidence"]["template_evidence_applies_to"] == "TEMPLATE"
-        and "glp1_gate" not in first["evidence"]
-        and first["review"] is None
-    )
+    assert first["glp1_gate_passed"] is False and "evidence" not in first and "evidence" not in first["scores"] and "evidence" not in first["applicability"] and first["review"] is None
     assert (
         first["digestion_product_type"] is None
         and body["peptides"][-1]["digestion_product_type"] == "FINAL_PRODUCT"
-        and body["peptides"][-1]["evidence"]["glp1_gate_passed"] is True
+        and body["peptides"][-1]["glp1_gate_passed"] is True
     )
 
 
@@ -365,14 +356,13 @@ def test_the_shortlist_is_the_shortlisted_peptides_in_shortlist_order(finished):
     )
 
 
-def test_gate_controls_qc_and_cluster_sources_come_from_the_run_folder(finished):
+def test_gate_qc_and_cluster_sources_come_from_the_run_folder(finished):
     client, run_dir, job_id = finished
     (run_dir / "ranking_report.json").write_text(
         json.dumps(
             {
                 "gate": {"selected": 3, "shortfall": 0},
                 "facts": {"n_clusters": 2},
-                "controls": [{"role": "positive_control", "sequence": "APDSGNFR"}],
             }
         )
     )
@@ -390,7 +380,7 @@ def test_gate_controls_qc_and_cluster_sources_come_from_the_run_folder(finished)
     body = results(client, job_id).json()
     assert (
         body["gate"]["shortfall"] == 0
-        and body["controls"][0]["role"] == "positive_control"
+        and "controls" not in body
         and body["facts"] == {"n_clusters": 2}
     )
     assert body["clusters"] == {"proteins_per_source": {"protein_id": 2}}
@@ -403,7 +393,7 @@ def test_gate_controls_qc_and_cluster_sources_come_from_the_run_folder(finished)
 def test_a_missing_number_in_a_run_file_becomes_null_not_invalid_json(finished):
     client, run_dir, job_id = finished
     rows = read_ranked_peptides(str(run_dir))
-    rows[0]["predictions"]["ranking"]["evidence_similarity"] = float("nan")
+    rows[0]["predictions"]["ranking"]["coverage"] = float("nan")
     save_ranked(run_dir, rows)
     response = results(client, job_id)
     assert response.status_code == 200 and "NaN" not in response.text
@@ -432,16 +422,12 @@ def test_success_without_the_ranked_file_is_a_404(finished):
     assert results(client, job_id).status_code == 404
 
 
-def test_the_worker_saves_the_gate_facts_and_controls_the_route_returns(tmp_path):
+def test_the_worker_saves_the_gate_and_facts_the_route_returns(tmp_path):
     from backend.worker_food import worker
 
     class Stage:
         name = "s07_food_ranking_decision"
-        gate, facts, controls = (
-            {"shortfall": 0},
-            {"n_clusters": 5},
-            [{"role": "negative_control", "sequence": "GGGG"}],
-        )
+        gate, facts = ({"shortfall": 0}, {"n_clusters": 5})
 
     run_dir = tmp_path / "run"
     run_dir.mkdir()
@@ -455,11 +441,10 @@ def test_the_worker_saves_the_gate_facts_and_controls_the_route_returns(tmp_path
     )
     saved = json.loads((run_dir / "ranking_report.json").read_text())
     assert {
-        k: saved[k] for k in ("gate", "facts", "controls", "digestion_warnings")
+        k: saved[k] for k in ("gate", "facts", "digestion_warnings")
     } == {
         "gate": {"shortfall": 0},
         "facts": {"n_clusters": 5},
-        "controls": [{"role": "negative_control", "sequence": "GGGG"}],
         "digestion_warnings": [],
     }
     assert (
@@ -477,21 +462,6 @@ def test_the_dossier_route_returns_json_html_and_a_404_for_a_peptide_that_was_no
     finished,
 ):
     client, run_dir, job_id = finished
-    (run_dir / "ranking_report.json").write_text(
-        json.dumps(
-            {
-                "controls": [
-                    {
-                        "role": "positive_control",
-                        "sequence": "APDSGNFR",
-                        "study": "PMID40509480",
-                        "assay": "STC-1",
-                        "n_observations": "7",
-                    }
-                ]
-            }
-        )
-    )
     ids = [
         json.loads(line)["id"]
         for line in ranked_lines(run_dir)
@@ -501,11 +471,11 @@ def test_the_dossier_route_returns_json_html_and_a_404_for_a_peptide_that_was_no
     assert (
         body["peptide_id"] == ids[0]
         and body["rank"] == 1
-        and body["controls"][0]["sequence"] == "APDSGNFR"
+        and "controls" not in body
     )
     assert (
-        body["evidence"]["candidate"]["applies_to"] == "CANDIDATE"
-        and body["evidence"]["template"]["applies_to"] == "TEMPLATE"
+        body["checks"]["gate"]["passed"] is False
+        and "evidence" not in body
         and body["safety_screening"]["ige_binding"]["status"] == "RUN"
     )
     assert (
@@ -526,27 +496,11 @@ def test_the_dossier_route_returns_json_html_and_a_404_for_a_peptide_that_was_no
     assert client.get(f"{base}/{ids[0]}?format=docx").status_code == 422
 
 
-def test_the_experiment_sheet_is_a_csv_of_the_shortlist_and_the_controls(finished):
+def test_the_experiment_sheet_is_a_csv_of_the_shortlist(finished):
     import csv
     import io
 
     client, run_dir, job_id = finished
-    (run_dir / "ranking_report.json").write_text(
-        json.dumps(
-            {
-                "controls": [
-                    {
-                        "role": "negative_control",
-                        "sequence": "DLVDK",
-                        "study": "PMID33396793",
-                        "assay": "STC-1",
-                        "n_observations": "2",
-                        "note": "proposed by rule",
-                    }
-                ]
-            }
-        )
-    )
     response = client.get(f"/api/v1/jobs/food/{job_id}/experiment-sheet")
     assert (
         response.status_code == 200
@@ -554,18 +508,11 @@ def test_the_experiment_sheet_is_a_csv_of_the_shortlist_and_the_controls(finishe
         and "attachment" in response.headers["content-disposition"]
     )
     rows = list(csv.DictReader(io.StringIO(response.text)))
-    assert [r["row_type"] for r in rows] == ["candidate"] * 3 + [
-        "negative_control"
-    ] and [r["shortlist_position"] for r in rows[:3]] == ["1", "2", "3"]
-    assert [r["evidence_type"] for r in rows[:3]] == [
-        "SEQUENCE_SIMILARITY",
-        "SEQUENCE_SIMILARITY",
-        "EXACT_SEQUENCE",
-    ] and rows[0]["predicted_ige_binding"]
+    assert [r["row_type"] for r in rows] == ["candidate"] * 3 and [r["shortlist_position"] for r in rows[:3]] == ["1", "2", "3"]
+    assert not any("evidence" in c for c in rows[0]) and rows[0]["predicted_ige_binding"]
     assert (
         rows[0]["concentration_range"] == ""
         and rows[0]["decision"] == ""
-        and rows[3]["sequence"] == "DLVDK"
     )
 
 
@@ -1080,108 +1027,6 @@ def test_each_peptide_carries_a_summary_of_its_parents(finished):
         assert s["pathways"] == sorted({x["pathway"] for x in p["parents"]})
 
 
-ASSAY = {
-    "material": "Purified peptide",
-    "endpoint": "Active GLP-1",
-    "outcome": "Positive",
-    "concentration": 10,
-    "unit": "µM",
-    "cell_model": "STC-1",
-    "replicates": 3,
-    "qc": "Pass",
-    "is_test_data": False,
-}
-
-
-def test_an_assay_result_is_stored_in_assays_json_under_the_peptides_id_and_listed(
-    finished,
-):
-    client, run_dir, job_id = finished
-    ids = [
-        json.loads(line)["id"]
-        for line in ranked_lines(run_dir)
-        if line.strip()
-    ]
-    ranks = [
-        p["rank"]
-        for p in client.get(f"/api/v1/jobs/food/{job_id}/results").json()["peptides"]
-    ]
-    assert (
-        client.get(f"/api/v1/jobs/food/{job_id}/assay-results").json()["assay_results"]
-        == []
-    )  # nothing saved yet
-    r = client.post(
-        f"/api/v1/jobs/food/{job_id}/candidates/{ids[1]}/assay-results", json=ASSAY
-    )
-    assert (
-        r.status_code == 201
-        and r.json()["record"]["peptide_id"] == ids[1]
-        and r.json()["record"]["id"].startswith("assay-")
-        and r.json()["record"]["is_test_data"] is False
-    )
-    assert json.loads((run_dir / "assays.json").read_text(encoding="utf-8")) == {
-        ids[1]: [r.json()["record"]]
-    }
-    assert not (
-        run_dir / "candidates_final.json"
-    ).exists()  # the candidate files are not touched
-    client.post(
-        f"/api/v1/jobs/food/{job_id}/candidates/{ids[0]}/assay-results",
-        json={**ASSAY, "outcome": "Negative"},
-    )
-    every = client.get(f"/api/v1/jobs/food/{job_id}/assay-results").json()
-    assert every["peptide_id"] is None and [
-        x["peptide_id"] for x in every["assay_results"]
-    ] == [ids[1], ids[0]]
-    one = client.get(
-        f"/api/v1/jobs/food/{job_id}/assay-results", params={"peptide_id": ids[1]}
-    ).json()
-    assert one["peptide_id"] == ids[1] and [
-        x["outcome"] for x in one["assay_results"]
-    ] == ["Positive"]
-    assert [
-        p["rank"]
-        for p in client.get(f"/api/v1/jobs/food/{job_id}/results").json()["peptides"]
-    ] == ranks  # a result never touches the ranking
-
-
-def test_an_assay_result_for_an_unranked_peptide_or_an_unfinished_run_or_a_bad_body_is_refused(
-    finished,
-):
-    client, run_dir, job_id = finished
-    pid = json.loads(
-        ranked_lines(run_dir)[0]
-    )["id"]
-    assert (
-        client.post(
-            f"/api/v1/jobs/food/{job_id}/candidates/PEP-NOPE/assay-results", json=ASSAY
-        ).status_code
-        == 404
-    )
-    for bad in (
-        {**ASSAY, "unit": "mol"},
-        {**ASSAY, "concentration": -1},
-        {**ASSAY, "replicates": 0},
-        {k: v for k, v in ASSAY.items() if k != "is_test_data"},
-        {**ASSAY, "note": "x"},
-    ):
-        assert (
-            client.post(
-                f"/api/v1/jobs/food/{job_id}/candidates/{pid}/assay-results", json=bad
-            ).status_code
-            == 422
-        )
-    (run_dir / "results.json").write_text(json.dumps({"status": "running"}))
-    assert (
-        client.post(
-            f"/api/v1/jobs/food/{job_id}/candidates/{pid}/assay-results", json=ASSAY
-        ).status_code
-        == 404
-    )
-    assert client.get(f"/api/v1/jobs/food/{job_id}/assay-results").status_code == 404
-    assert not (run_dir / "assays.json").exists()
-
-
 def test_the_digestion_route_digests_the_proteins_a_run_used(finished):
     client, run_dir, job_id = finished  # the run's two proteins were saved when it was accepted
     r = client.post(
@@ -1266,446 +1111,116 @@ def test_the_runs_proteins_are_listed_and_the_digestion_can_take_one_of_them(fin
     assert client.get(f"/api/v1/jobs/food/{job_id}/proteins").status_code == 404
 
 
-@pytest.fixture
-def with_a_protein(finished):
+def purity(measurement_id, pid, value=0.9, **kw):
+    return {"measurement_id": measurement_id, "candidate_id": pid, "lot_id": "LOT-1", "type": "purity", "value": value, "unit": "mass_fraction", "method": "HPLC", **kw}
+
+
+def test_assay_data_is_saved_under_the_peptide_listed_and_summarised(finished):
     client, run_dir, job_id = finished
-    ranked = [
-        json.loads(line)
-        for line in ranked_lines(run_dir)
-        if line.strip()
-    ]
+    pid = json.loads(ranked_lines(run_dir)[0])["id"]
+    base = f"/api/v1/jobs/food/{job_id}"
+    assert client.get(f"{base}/assay-data").json()["entries"] == []
+    r = client.post(f"{base}/candidates/{pid}/assay-data", json={"id": "EXP-1", "measurements": [purity("M-1", pid, 0.9, qc_status="passed"), purity("M-2", pid, 0.8)]})
+    saved = r.json()["experiment"]
+    assert r.status_code == 201 and saved["id"] == "EXP-1" and saved["is_test_data"] is False and all(m["version_hash"] and m["recorded_at"] for m in saved["measurements"])
+    assert json.loads((run_dir / "assay_data.json").read_text(encoding="utf-8")) == {pid: [saved]}
+    listed = client.get(f"{base}/assay-data", params={"peptide_id": pid}).json()
+    assert [e["candidate_id"] for e in listed["entries"]] == [pid] and client.get(f"{base}/assay-data", params={"peptide_id": "PEP-NOPE"}).json()["entries"] == []
+    rows = client.get(f"{base}/assay-data-summary", params={"candidate_id": pid, "lot_id": "LOT-1"}).json()["rows"]
+    assert [(x["type"], x["unit"], x["n"], x["n_pending"], x["is_test_data"]) for x in rows] == [("purity", "mass_fraction", 2, 1, False)] and rows[0]["mean"] == pytest.approx(0.85)
+    assert client.get(f"{base}/assay-data-summary", params={"candidate_id": pid, "lot_id": "LOT-9"}).json()["rows"] == []
+    assert client.get(f"{base}/assay-data-summary", params={"candidate_id": pid, "lot_id": "LOT-1", "experiment_id": "EXP-1"}).json()["rows"][0]["n"] == 2
+    assert client.get(f"{base}/assay-data-summary", params={"candidate_id": pid, "lot_id": "LOT-1", "experiment_id": "EXP-9"}).json()["rows"] == []
+
+
+def test_assay_data_that_breaks_a_rule_or_has_no_peptide_is_refused(finished):
+    client, run_dir, job_id = finished
+    pid = json.loads(ranked_lines(run_dir)[0])["id"]
+    post = lambda peptide, *ms, **kw: client.post(f"/api/v1/jobs/food/{job_id}/candidates/{peptide}/assay-data", json={"measurements": list(ms), **kw})  # noqa: E731
+    assert post("PEP-NOPE", purity("M-1", "PEP-NOPE")).status_code == 404
+    assert post(pid, purity("M-1", pid, 1.5)).status_code == 422  # out of range
+    assert post(pid, purity("M-1", pid, unit="percent")).status_code == 422  # wrong unit
+    assert post(pid, {**purity("M-1", pid), "type": "glp1_secretion", "unit": "pg/mL"}).status_code == 422  # a GLP-1 measurement needs concentration and the assay
+    assert post(pid, {**purity("M-1", pid), "surprise": 1}).status_code == 422
+    assert post(pid, purity("M-1", "PEP-OTHER")).status_code == 422  # of another peptide
+    assert post(pid, purity("M-1", pid)).status_code == 201
+    assert post(pid, purity("M-1", pid)).status_code == 422  # the id is used
+    assert post(pid, purity("M-2", pid, replaces="M-404")).status_code == 422
+    assert post(pid, purity("M-2", pid, replaces="M-1")).status_code == 201
+    assert len(client.get(f"/api/v1/jobs/food/{job_id}/assay-data").json()["entries"]) == 2
+
+
+def test_the_production_assessment_gives_theoretical_and_actual_yield_and_cost_for_a_lot(finished):
+    client, run_dir, job_id = finished
+    ranked = [json.loads(line) for line in ranked_lines(run_dir) if line.strip()]
     digested = next(c for c in ranked if c["origin_type"] == "DIGESTION_DERIVED")
     designed = next(c for c in ranked if c["origin_type"] == "SYNTHETIC_DESIGN")
     seq = digested["sequence"]
-    write_proteins(
-        str(run_dir),
-        [
-            make_protein(f"PX:1-{len(seq) + 8}", f"AAK{seq}GGRCC"),
-            make_protein("PY:1-12", "FFVAPFPEVFGK", food_source="Casein"),
-        ],
-    )
-    return client, job_id, digested, designed
-
-
-def test_the_ingredient_assessment_gives_the_yield_the_route_and_the_properties_for_a_protein_of_the_run(
-    with_a_protein,
-):
-    client, job_id, digested, _ = with_a_protein
-    url = (
-        f"/api/v1/jobs/food/{job_id}/candidates/{digested['id']}/ingredient-assessment"
-    )
-    r = client.post(
-        url,
-        json={
-            "protein_id": f"PX:1-{len(digested['sequence']) + 8}",
-            "available_mass_mg": 1000,
-        },
-    )
-    assert r.status_code == 200
-    a = r.json()
-    assert (
-        a["status"] == "ASSUMPTION"
-        and a["sequence"] == digested["sequence"]
-        and a["max_yield_mg"] == pytest.approx(a["yield_fraction"] * 1000)
-        and (0 < a["yield_fraction"] < 1) == (a["release_verdict"] == "intact")
-    )  # only an intact release yields
-    assert (
-        a["length"] == len(digested["sequence"])
-        and a["production_route"]["pathway"]
-        and a["release_verdict"] == a["production_route"]["verdict"]
-        and isinstance(a["internal_cleavage_sites"], list)
-    )
-    assert {
-        "monoisotopic_mass",
-        "net_charge_ph7_4",
-        "aromatic_fraction",
-        "cysteine_count",
-        "mz_plus1",
-        "mz_plus2",
-    } <= set(a)
-    optional = client.post(
-        url, json={"protein_id": a["protein_id"]}
-    ).json()  # no mass, no settings
-    assert (
-        optional["max_yield_mg"] is None
-        and optional["available_mass_mg"] is None
-        and optional["yield_fraction"] == pytest.approx(a["yield_fraction"])
-    )
-    trypsin = client.post(
-        url,
-        json={
-            "protein_id": a["protein_id"],
-            "proteases": ["trypsin"],
-            "max_missed_cleavages": 0,
-        },
-    )
-    assert (
-        trypsin.status_code == 200
-        and trypsin.json()["production_route"]["pathway"] == "trypsin_only"
-    )
-
-
-def test_the_ingredient_assessment_gives_mass_balance_cost_and_the_three_ingredient_types_with_unknowns_left_null(
-    with_a_protein,
-):
-    client, job_id, digested, _ = with_a_protein
-    url = (
-        f"/api/v1/jobs/food/{job_id}/candidates/{digested['id']}/ingredient-assessment"
-    )
-    pid = f"PX:1-{len(digested['sequence']) + 8}"
-    bare = client.post(url, json={"protein_id": pid, "available_mass_mg": 1000}).json()
-    assert (
-        bare["mass_balance"]["released_peptide"] == {"value": None, "basis": None}
-        and bare["cost"]["total"]["value"] is None
-    )
-    # the intact protein profile is switched off as well: only the purified peptide is considered
-    assert [t["ingredient_type"] for t in bare["ingredient_types"]] == [
-        "purified_peptide"
+    write_proteins(str(run_dir), [make_protein(f"PX:1-{len(seq) + 8}", f"AAK{seq}GGRCC")])
+    pid = json.loads(ranked_lines(run_dir)[0])["id"]
+    base = f"/api/v1/jobs/food/{job_id}"
+    url = f"{base}/production-assessment"
+    body = {"candidate_id": digested["id"], "protein_id": f"PX:1-{len(seq) + 8}", "pathway": "trypsin_only", "max_missed_cleavages": 2, "lot_id": "LOT-1", "available_mass_mg": 1000}
+    bare = client.post(url, json=body)
+    assert bare.status_code == 200, bare.text
+    a = bare.json()
+    assert a["theoretical_yield"]["fraction"]["basis"] == "THEORETICAL" and a["actual_yield"]["peptide_mass_mg"]["value"] is None and len(a["notes"]) == 3
+    measurements = [
+        {"measurement_id": f"M-{n}", "candidate_id": digested["id"], "lot_id": "LOT-1", "type": t, "value": v, "unit": u, "method": "HPLC"}
+        for n, (t, v, u) in enumerate([("release_efficiency", 0.8, "fraction"), ("purification_recovery", 0.5, "fraction"), ("purity", 0.9, "mass_fraction")])
     ]
-    given = {
-        "release_efficiency": {"value": 0.8, "basis": "ASSUMED"},
-        "protein_price_per_g": {"value": 2, "basis": "MEASURED"},
-    }
-    r = client.post(
-        url, json={"protein_id": pid, "available_mass_mg": 1000, "production": given}
-    ).json()
-    assert (
-        r["mass_balance"]["released_peptide"]["value"]
-        == pytest.approx(r["max_yield_mg"] * 0.8)
-        and r["mass_balance"]["released_peptide"]["basis"] == "ASSUMED"
-    )
-    assert (
-        r["cost"]["protein"] == {"value": pytest.approx(2.0), "basis": "MEASURED"}
-        and r["cost"]["total"]["value"] is None
-    )
-    assert (
-        client.post(
-            url,
-            json={
-                "protein_id": pid,
-                "production": {"purity": {"value": 0, "basis": "ASSUMED"}},
-            },
-        ).status_code
-        == 422
-    )
+    assert client.post(f"{base}/candidates/{digested['id']}/assay-data", json={"id": "EXP-1", "measurements": measurements}).status_code == 201
+    full = client.post(url, json=body).json()
+    assert full["notes"] == [] and full["actual_yield"]["released_fraction"]["basis"] == "MEASURED"
+    assert full["actual_yield"]["recovered_fraction"]["value"] == pytest.approx(full["theoretical_yield"]["fraction"]["value"] * 0.4)
+    assert client.post(url, json={**body, "experiment_id": "EXP-9"}).status_code == 422
+    assert client.post(url, json={**body, "candidate_id": "PEP-NOPE"}).status_code == 404
+    assert client.post(url, json={**body, "candidate_id": designed["id"]}).status_code == 422
+    assert client.post(url, json={**body, "protein_id": "PRT-NOPE"}).status_code == 422
+    assert client.post(url, json={**body, "pathway": "nope"}).status_code == 422
+    assert client.post(url, json={**body, "available_mass_mg": 0}).status_code == 422
 
 
-def test_the_ingredient_assessment_refuses_what_has_no_enzymatic_route(with_a_protein):
-    client, job_id, digested, designed = with_a_protein
-    base = f"/api/v1/jobs/food/{job_id}/candidates"
-    pid = f"PX:1-{len(digested['sequence']) + 8}"
-    assert (
-        client.post(
-            f"{base}/{designed['id']}/ingredient-assessment", json={"protein_id": pid}
-        ).status_code
-        == 422
-    )  # designed: in no protein as written
-    assert (
-        client.post(
-            f"{base}/PEP-NOPE/ingredient-assessment", json={"protein_id": pid}
-        ).status_code
-        == 404
-    )
-    assert (
-        client.post(
-            f"{base}/{digested['id']}/ingredient-assessment",
-            json={"protein_id": "P-NOPE"},
-        ).status_code
-        == 422
-    )  # not a protein of the run
-    assert (
-        client.post(
-            f"{base}/{digested['id']}/ingredient-assessment",
-            json={"protein_id": "PY:1-12"},
-        ).status_code
-        == 422
-    )  # does not contain the peptide
-    for bad in (
-        {},
-        {"protein_id": pid, "available_mass_mg": -1},
-        {"protein_id": pid, "pathways": ["pepsin_only"], "proteases": ["pepsin"]},
-        {"protein_id": pid, "extra": 1},
-    ):
-        assert (
-            client.post(
-                f"{base}/{digested['id']}/ingredient-assessment", json=bad
-            ).status_code
-            == 422
-        )
 
-
-FORMULATION = {
-    "material_type": "purified_peptide",
-    "dose_mg": 1000,
-    "purity": 0.9,
-    "formulation_parameters": {
-        "ph": 4,
-        "temperature_c": 25,
-        "tablet": {"total_mass_mg": 500, "max_loading_pct": 40},
-        "capsule": {
-            "capsule_volume_ml": 0.5,
-            "bulk_density_mg_ml": 800,
-            "loading_pct": 50,
-        },
-        "powder": {
-            "filler_mg": 3000,
-            "flavoring_mg": 1000,
-            "sweetener_mg": 1000,
-            "reconstitution_volume_ml": 250,
-        },
-        "beverage": {"volume_ml": 200},
-    },
-    "experimental_measurements": {
-        "solubility_mg_per_ml": 10,
-        "ph": 4,
-        "temperature_c": 25,
-    },
-}
-
-
-def formulation_url(job_id, pid):
-    return f"/api/v1/jobs/food/{job_id}/candidates/{pid}/formulation-assessment"
-
-
-def test_the_formulation_assessment_runs_every_calculation_the_inputs_allow(finished):
+def test_the_formulation_assessment_gives_one_row_per_attribute_form_and_group_and_marks_test_data(finished):
     client, run_dir, job_id = finished
-    ranked = [
-        json.loads(line)
-        for line in ranked_lines(run_dir)
-        if line.strip()
-    ]
-    r = client.post(formulation_url(job_id, ranked[0]["id"]), json=FORMULATION)
-    assert r.status_code == 200 and r.json()["peptide_id"] == ranked[0]["id"]
-    a = r.json()["assessment"]
-    assert (
-        set(a["status"].values()) == {"OK"}
-        and a["ingredient"]["sequence"] == ranked[0]["sequence"]
-    )
-    assert (
-        a["loading"]["feasibility"] == "EXCEEDS_MAXIMUM"
-        and a["loading"]["loading_pct"] == 200
-        and a["tablet"]["tablet_count"] == 5
-        and a["capsule"]["capsule_count"] == 5
-    )
-    assert (
-        a["powder"]["total_mass"] == 6000
-        and a["beverage"]["concentration_pct_wv"] == pytest.approx(0.5)
-        and a["beverage"]["solubility"]["feasibility"] == "Within measured limit"
-    )
-    assert a["charge"]["charge_state"] in ("POSITIVE", "NEGATIVE", "NEUTRAL") and set(
-        a["charge"]["charge_at_report_phs"]
-    ) == {
-        "4",
-        "7",
-        "10",
-    }  # JSON keys are text
-    assert (
-        isinstance(a["isoelectric_point"]["value"], (int, float, str))
-        and a["oxidation"]["status"] == "OK"
-        and a["deamidation"]["status"] == "OK"
-    )
+    pid = json.loads(ranked_lines(run_dir)[0])["id"]
+    base = f"/api/v1/jobs/food/{job_id}"
+    url = f"{base}/formulation-assessment"
+    body = {"candidate_id": pid, "lot_id": "LOT-1", "tests_needed": {"shelf_life": "12-week study"}}
+    bare = client.post(url, json=body)
+    assert bare.status_code == 200, bare.text
+    out = bare.json()
+    rows = lambda item, form: [r for r in out["rows"] if r["item"] == item and r["form"] == form]  # noqa: E731
+    assert out["forms"] == ["tablet_capsule", "powder_sachet", "ready_to_drink"] and out["sequence"] and out["notes"] == []
+    assert rows("solubility", "tablet_capsule") == [] and rows("solubility", "powder_sachet")[0]["status"] == "not_started"
+    assert (rows("solubility", "ready_to_drink")[0]["status"], rows("solubility", "ready_to_drink")[0]["confidence"], rows("solubility", "ready_to_drink")[0]["test_needed"]) == ("not_started", "NONE", "solubility")
+    assert rows("shelf_life", "ready_to_drink")[0]["test_needed"] == "12-week study" and rows("process", "tablet_capsule")[0]["test_needed"] is None
+
+    def measure(mid, mtype, value, unit, **kw):
+        return {"measurement_id": mid, "candidate_id": pid, "lot_id": "LOT-1", "type": mtype, "value": value, "unit": unit, "method": "HPLC", **kw}
+
+    sol = [measure(f"M-{i}", "solubility", v, "mg/mL", conditions={"ph": 7}, qc_status="passed") for i, v in enumerate((40, 44, 38))]
+    assert client.post(f"{base}/candidates/{pid}/assay-data", json={"id": "EXP-1", "measurements": [*sol, measure("M-8", "purity", 0.9, "mass_fraction")]}).status_code == 201
+    assert client.post(f"{base}/candidates/{pid}/assay-data", json={"id": "EXP-T", "is_test_data": True, "measurements": [measure("M-9", "stability", 80, "percent_remaining", product_form="powder_sachet")]}).status_code == 201
+    out = client.post(url, json=body).json()
+    (row,) = rows("solubility", "ready_to_drink")
+    assert (row["source"], row["status"], row["confidence"], row["n"], row["test_needed"]) == ("MEASURED", "measured", "MEDIUM", 3, None)
+    assert row["value"] == pytest.approx(40.667, abs=1e-3) and row["sd"] == pytest.approx(3.055, abs=1e-3) and row["spread"] < 0.25 and row["conditions"]["ph"] == 7 and row["predicted_value"] is None
+    assert [r["form"] for r in out["rows"] if r["item"] == "purity" and r["source"] == "MEASURED"] == ["tablet_capsule", "powder_sachet", "ready_to_drink"]
+    stability = {r["form"]: r for r in out["rows"] if r["item"] == "stability"}
+    assert stability["powder_sachet"]["is_test_data"] is True and stability["ready_to_drink"]["source"] == "UNKNOWN" and any("TEST DATA" in n for n in out["notes"])
+    assert client.post(url, json={**body, "candidate_id": "PEP-NOPE"}).status_code == 404
+    assert client.post(url, json={**body, "tests_needed": {"nope": "x"}}).status_code == 422
+    assert client.post(url, json={**body, "lot_id": ""}).status_code == 422
 
 
-def test_with_no_inputs_only_the_sequence_based_calculations_run(finished):
+def test_a_product_form_is_accepted_listed_and_kept_apart_in_the_summary(finished):
     client, run_dir, job_id = finished
-    pid = json.loads(
-        ranked_lines(run_dir)[0]
-    )["id"]
-    a = client.post(formulation_url(job_id, pid), json={}).json()["assessment"]
-    assert {k: v for k, v in a["status"].items() if v != "OK"} == {
-        k: "MISSING_INPUT"
-        for k in (
-            "loading",
-            "tablet",
-            "capsule",
-            "powder",
-            "beverage",
-            "powder_solubility",
-            "charge",
-        )
-    }
-    assert (
-        a["charge"]["missing"] == ["ph"]
-        and a["loading"]["missing"][0] == "material_type"
-    )
-    assert a["isoelectric_point"]["status"] == a["oxidation"]["status"] == a[
-        "deamidation"
-    ]["status"] == "OK" and a["ingredient"]["termini_assumed_free"] == [
-        "n_terminus",
-        "c_terminus",
-    ]
-
-
-def test_the_stored_solubility_prediction_answers_when_no_measurement_matches(finished):
-    client, run_dir, job_id = finished
-    ranked = [
-        json.loads(line)
-        for line in ranked_lines(run_dir)
-        if line.strip()
-    ]
-    c = next(
-        c for c in ranked if (c["predictions"].get("models") or {}).get("solubility")
-    )
-    label = c["predictions"]["models"]["solubility"]["label"]
-    body = {
-        **FORMULATION,
-        "experimental_measurements": {
-            "solubility_mg_per_ml": 10,
-            "ph": 7,
-            "temperature_c": 25,
-        },
-    }  # a different pH: it does not count
-    beverage = client.post(formulation_url(job_id, c["id"]), json=body).json()[
-        "assessment"
-    ]["beverage"]["solubility"]
-    assert (
-        beverage["feasibility"]
-        == (
-            "Qualitatively favorable"
-            if label == "predicted_soluble"
-            else "Potential solubility limitation"
-        )
-        and beverage["evidence_type"] == "PREDICTED"
-    )
-
-
-def test_the_formulation_assessment_refuses_an_unknown_peptide_an_unfinished_run_and_bad_fields(
-    finished,
-):
-    client, run_dir, job_id = finished
-    ranked = [
-        json.loads(line)
-        for line in ranked_lines(run_dir)
-        if line.strip()
-    ]
-    assert client.post(formulation_url(job_id, "PEP-NOPE"), json={}).status_code == 404
-    for bad in (
-        {"material_type": "powder"},
-        {"n_terminus": "BIOTIN"},
-        {"unknown": 1},
-        {"formulation_parameters": {"tablet": {"mass": 1}}},
-    ):
-        assert (
-            client.post(formulation_url(job_id, ranked[0]["id"]), json=bad).status_code
-            == 422
-        )
-    designed = next(c for c in ranked if c["origin_type"] == "SYNTHETIC_DESIGN")
-    assert (
-        client.post(formulation_url(job_id, designed["id"]), json={}).status_code == 200
-    )  # sequence-based calculations apply to a designed peptide too
-    bad_number = client.post(
-        formulation_url(job_id, ranked[0]["id"]),
-        json={
-            "material_type": "purified_peptide",
-            "dose_mg": -5,
-            "formulation_parameters": {
-                "tablet": {"total_mass_mg": 500, "max_loading_pct": 40}
-            },
-        },
-    )
-    assert (
-        bad_number.status_code == 200
-        and bad_number.json()["assessment"]["loading"]["status"] == "INVALID_INPUT"
-        and bad_number.json()["assessment"]["status"]["isoelectric_point"] == "OK"
-    )  # a bad value marks only its section
-    (run_dir / "results.json").write_text(json.dumps({"status": "running"}))
-    assert (
-        client.post(formulation_url(job_id, ranked[0]["id"]), json={}).status_code
-        == 404
-    )
-
-
-def test_a_validation_decision_is_recorded_listed_and_checked_in_module_e(finished):
-    client, run_dir, job_id = finished
-    pid = json.loads(
-        ranked_lines(run_dir)[0]
-    )["id"]
-    base = f"/api/v1/jobs/food/{job_id}/candidates/{pid}"
-    result = {
-        "material": "Purified peptide",
-        "endpoint": "Active GLP-1",
-        "outcome": "Positive",
-        "concentration": 10,
-        "unit": "nM",
-        "cell_model": "STC-1",
-        "replicates": 3,
-        "qc": "Pass",
-        "is_test_data": False,
-    }
-    rid = client.post(f"{base}/assay-results", json=result).json()["record"]["id"]
-    approval = {
-        "material": "Purified peptide",
-        "decision": "Approved",
-        "reviewer": "R",
-        "assay_result_ids": [rid],
-    }
-    assert (
-        client.post(
-            f"{base}/validation-approvals",
-            json={**approval, "assay_result_ids": ["assay-nope"]},
-        ).status_code
-        == 422
-    )
-    assert client.post(f"{base}/validation-approvals", json=approval).status_code == 201
-    assert (
-        client.post(
-            f"{base}/validation-approvals",
-            json={**approval, "decision": "Not approved"},
-        ).status_code
-        == 201
-    )
-    listed = client.get(
-        f"/api/v1/jobs/food/{job_id}/validation-approvals", params={"peptide_id": pid}
-    ).json()["validation_approvals"]
-    assert [a["decision"] for a in listed] == ["Approved", "Not approved"]
-    assert (
-        client.post(
-            f"/api/v1/jobs/food/{job_id}/candidates/NOPE/validation-approvals",
-            json=approval,
-        ).status_code
-        == 404
-    )
-
-
-def test_experimental_assessments_fill_the_matrix_and_an_unknown_attribute_is_refused(
-    finished,
-):
-    client, run_dir, job_id = finished
-    pid = json.loads(
-        ranked_lines(run_dir)[0]
-    )["id"]
-    url = f"/api/v1/jobs/food/{job_id}/candidates/{pid}/formulation-assessment"
-    one = {
-        "attribute": "shelf_life",
-        "outcome": "Stable 6 months",
-        "qc": "Pass",
-        "is_test_data": False,
-        "format": "Tablet",
-    }
-    rows = {
-        r["attribute"]: r
-        for r in client.post(url, json={"experimental_assessments": [one]}).json()[
-            "assessment"
-        ]["comparison_matrix"]["rows"]
-    }
-    assert (
-        rows["Shelf life"]["cells"]["Tablet"] == "Stable 6 months"
-        and rows["Shelf life"]["cells"]["Drink"] == "Unknown"
-    )
-    assert (
-        client.post(
-            url, json={"experimental_assessments": [{**one, "attribute": "taste"}]}
-        ).status_code
-        == 422
-    )
-    assert (
-        client.post(
-            url,
-            json={
-                "experimental_assessments": [
-                    {k: v for k, v in one.items() if k != "is_test_data"}
-                ]
-            },
-        ).status_code
-        == 422
-    )
+    pid = json.loads(ranked_lines(run_dir)[0])["id"]
+    base = f"/api/v1/jobs/food/{job_id}"
+    ok = client.post(f"{base}/candidates/{pid}/assay-data", json={"id": "EXP-1", "measurements": [purity("M-1", pid, 0.9), purity("M-2", pid, 0.8, product_form="powder_sachet")]})
+    assert ok.status_code == 201 and [m["product_form"] for m in ok.json()["experiment"]["measurements"]] == [None, "powder_sachet"]
+    rows = client.get(f"{base}/assay-data-summary", params={"candidate_id": pid, "lot_id": "LOT-1"}).json()["rows"]
+    assert [(r["product_form"], r["n"]) for r in rows] == [(None, 1), ("powder_sachet", 1)]
+    assert client.post(f"{base}/candidates/{pid}/assay-data", json={"measurements": [purity("M-3", pid, 0.8, product_form="gummy")]}).status_code == 422

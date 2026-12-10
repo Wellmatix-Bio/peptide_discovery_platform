@@ -11,7 +11,7 @@ import re
 from xml.sax.saxutils import escape
 
 from food.a_proteins.fasta import TERMINUS_MEANING
-from food.shared.dossier import MODEL_OUTPUT_MEANING, FoodDossier, model_outputs
+from food.shared.dossier import FoodDossier, model_outputs
 
 
 def terminus_label(code: str | None) -> str:
@@ -29,23 +29,14 @@ ORIGIN = {
     "SYNTHETIC_DESIGN": "Designed variant: an edited copy of a digestion fragment, not found in a food protein as written",
 }
 EVIDENCE_CLASS = {"THEORETICAL": "Predicted only; nothing here was measured"}
-METHOD = {"in_silico_digestion": "Simulated digestion", "reference_guided_edit": "Edited copy of a digestion fragment, steered toward a reference peptide"}
-ENZYME = {"pepsin_ph1.3": "pepsin (pH 1.3 rule)", "pepsin_ph2.0": "pepsin (pH 2.0 rule)", "trypsin": "trypsin",
-          "chymotrypsin_high": "chymotrypsin (high-specificity rule)", "chymotrypsin_low": "chymotrypsin (low-specificity rule)"}
 ENZYME_SHORT = {"pepsin_ph1.3": "pepsin", "pepsin_ph2.0": "pepsin", "trypsin": "trypsin", "chymotrypsin_high": "chymotrypsin", "chymotrypsin_low": "chymotrypsin"}
 STAGE = {"gastric": "stomach", "intestinal": "intestine"}
 APPLICABILITY = {"in_domain": "Within range", "limited": "Limited", "limited_evidence": "Limited", "out_of_domain": "Outside range", "not_run": "Not run"}
 MODEL = {"allergenicity": "IgE binding", "cytotoxicity": "Cytotoxicity", "solubility": "Solubility in water", "aggregation": "Aggregation",
          "synthesis_feasibility": "Synthesis feasibility", "bitterness": "Bitterness"}
-CHECK = {**MODEL, "evidence": "Evidence", "stability": "Cut prediction"}
 ASSAY = {"glp1_endpoint": "GLP-1 endpoint (active or total)", "concentration_range": "Concentration range", "exposure_time": "Exposure time", "cell_line": "Cell line",
          "vehicle": "Vehicle", "viability_control": "Viability control", "interference_control": "Interference control",
          "biological_replicates": "Biological replicates", "technical_replicates": "Technical replicates"}
-ROLE = {"positive_control": "Positive control", "negative_control": "Negative control"}
-EVIDENCE_TYPE = {"EXACT_SEQUENCE": "Exact sequence", "CONTAINS_REFERENCE": "Contains the evidence peptide", "CONTAINED_IN_REFERENCE": "Contained in the evidence peptide",
-                 "SEQUENCE_SIMILARITY": "Sequence similarity", "NO_EVIDENCE": "No evidence"}
-EVIDENCE_TYPE_SHORT = {"EXACT_SEQUENCE": "Exact sequence", "CONTAINS_REFERENCE": "Contains reference", "CONTAINED_IN_REFERENCE": "Contained in reference",
-                       "SEQUENCE_SIMILARITY": "Sequence similarity", "NO_EVIDENCE": "No evidence"}
 REVIEW = {"approve": "Approved", "hold": "On hold", "reject": "Rejected"}
 #: Terms in the generated texts that mean nothing to a reader of the PDF.
 PHRASES = {"SYNTHETIC_DESIGN": "designed peptide", "*_flagged_models": "the models left out of the score", "digestion_plausibility": "digestion plausibility",
@@ -98,13 +89,6 @@ def pathway_text(pathway_id: str) -> str:
             return " then ".join(steps)
     return words(pathway_id)
 
-
-def cluster_text(key: str) -> str:
-    if key.startswith("family:"):
-        return "protein family " + key[len("family:"):].strip()
-    if key.startswith("protein:"):
-        return "protein " + key[len("protein:"):]
-    return words(key)
 
 
 def edit_text(edits: str) -> str:
@@ -171,19 +155,13 @@ def origin_blocks(d: FoodDossier) -> list:
 
 
 def comparison_blocks(d: FoodDossier) -> list:
-    """The parent proteins and the reference peptides to compare with; the run's controls are on the shared page."""
+    """The parent proteins and the reference peptides to compare with."""
     cm = d.comparison_materials
     if not cm:
         return []
     parents =[f"{p.get('accession') or p.get('protein_id')} ({p.get('food_source')})" if p.get("food_source") else str(p.get("accession") or p.get("protein_id"))
                for p in cm.get("parent_proteins", [])]
-    def role_text(role: str) -> str:
-        if role.startswith("closest evidence peptide (") and role.endswith(")"):
-            kind = role[len("closest evidence peptide ("):-1]
-            return f"Closest evidence peptide ({EVIDENCE_TYPE.get(kind, words(kind)).lower()})"
-        return sentence(role)
-
-    refs = [[role_text(r.get("role", "")), r.get("sequence"), r.get("source") if r.get("source") is not None else (number(r.get("similarity")) if r.get("similarity") is not None else "")]
+    refs = [[sentence(r.get("role", "")), r.get("sequence"), r.get("source") if r.get("source") is not None else (number(r.get("similarity")) if r.get("similarity") is not None else "")]
             for r in cm.get("reference_peptides", []) if not str(r.get("role", "")).endswith("control")]
     short = lambda items, n: "; ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")  # noqa: E731
     blocks = [("title", "Compare with"),
@@ -193,35 +171,12 @@ def comparison_blocks(d: FoodDossier) -> list:
     return blocks
 
 
-def evidence_blocks(d: FoodDossier) -> list:
-    ev = d.evidence
+def gate_blocks(d: FoodDossier) -> list:
+    ev = d.checks
     gate = ev.get("gate", {})
     sentence_gate = ("GLP-1 gate: passed (the GLP-1 activity model calls it active; a prediction from sequence, and the model is not validated)." if gate.get("passed") else
                      "GLP-1 gate: not passed (the GLP-1 activity model did not call it active, did not apply to it, or did not run).")
-
-    def describe(block: dict) -> str:
-        if block["evidence_type"] == "NO_EVIDENCE":
-            return "No evidence peptide qualifies (no data, not inactive)."
-        return (f"{block.get('evidence_peptide')} (similarity {number(block.get('similarity'))}; reported effect "
-                f"{words(block.get('reported_effect') or 'not recorded')})")
-
-    def source(block: dict) -> str | None:
-        src = block.get("source") or {}
-        parts = [x for x in (src.get("study"), src.get("assay"), f"food origin: {words(src['food_derivation'])}" if src.get("food_derivation") else None) if x]
-        return "; ".join(parts) or None
-
-    out = [("title", "Evidence"), ("text", sentence_gate)]
-    rows = []
-    if ev.get("candidate"):
-        c = ev["candidate"]
-        rows += [(f"This peptide: {EVIDENCE_TYPE.get(c['evidence_type'], words(c['evidence_type'])).lower()}", describe(c)), ("Source of that evidence", source(c))]
-    if ev.get("template"):
-        t = ev["template"]
-        rows += [(f"Its template (shown, not transferred): {EVIDENCE_TYPE.get(t['evidence_type'], words(t['evidence_type'])).lower()}",
-                  describe(t) + (f"; {source(t)}" if source(t) else ""))]
-    rows.append(("Prior-art note", ev.get("prior_art_alert")))
-    out += [("pairs", keep(rows)), ("small", "An evidence type is a sequence relationship, not proof of GLP-1 activity.")]
-    return out
+    return [("title", "GLP-1 gate"), ("text", sentence_gate)]
 
 
 def gut_blocks(d: FoodDossier) -> list:
@@ -338,7 +293,7 @@ def plain_dossier(d: FoodDossier, shared: list[str] | None = None) -> dict:
     ranking, compare = ranking_blocks(d), comparison_blocks(d)
     head = [("title", "Why it ranks here"), ("text", reasons(d.summary) or "No standout strength or weakness among the ranking objectives.")]
     left_body = [*properties_block(d), *origin_blocks(d), *digestion_blocks(d), *safety_blocks(d)]
-    right_body = [*screening_blocks(d), *evidence_blocks(d), *alignment_blocks(d), *chemistry_blocks(d), *gut_blocks(d)]
+    right_body = [*screening_blocks(d), *gate_blocks(d), *chemistry_blocks(d), *gut_blocks(d)]
     tail = ([("title", "Limitations specific to this peptide"), ("bullets", limits)] if limits else []) + review_blocks(d)
     # the ranking and the comparison blocks go to whichever column leaves the page the larger type (food_dossier_pdf.fit tries each)
     alternatives = [(head + left_body, [*ranking, *right_body, *compare, *tail]), (head + ranking + left_body, [*right_body, *compare, *tail]),
@@ -369,7 +324,7 @@ def ige_label(d: FoodDossier) -> str:
 RANK_VS_SHORTLIST = [
     "Rank is a peptide's place among the 25 ranked peptides (1 is first). It is set by the computed ranking and never changes, whatever the biology lead decides.",
     "Shortlist number is a peptide's place on the shortlist of at most 10, which is taken from the 25 in rank order. It is not the rank: shortlist number 1 can be rank 4. "
-    "A peptide is left off when its evidence is only a similarity or none, when a model itself calls it cytotoxic, aggregation-prone, insoluble or hard to synthesise, when 3 higher-ranked peptides "
+    "A peptide is left off when a model itself calls it cytotoxic, aggregation-prone, insoluble or hard to synthesise, when 3 higher-ranked peptides "
     "of the same parent protein family are already on the list, or when 4 designed peptides are already on it. The reason for each peptide is in the results.",
     "Why a peptide is among the 25: the 400 best peptides of the whole pool go to the models. The 25 are then picked front by front (a front is a group of peptides that no other peptide beats on "
     "every score), at most 2 from one sequence cluster and 3 from one parent protein family, and 15 that the GLP-1 activity model calls active are asked for first. If fewer exist, "
@@ -379,10 +334,10 @@ RANK_VS_SHORTLIST = [
 
 OBJECTIVE_NAME = {"digestion_plausibility": "digestion plausibility (the digestion rules and the uncut-bond fraction)",
                   "coverage": "coverage (how fully the peptide is assessed; a check that did not run counts as zero)",
-                  "developability_rule": "developability by the sequence rules (fewer liabilities scores higher)", "evidence": "evidence (from the lookup against labelled peptides)"}
+                  "developability_rule": "developability by the sequence rules (fewer liabilities scores higher)"}
 
 
-OBJECTIVE_SHORT = {"digestion_plausibility": "digestion plausibility", "coverage": "coverage", "developability_rule": "developability rules", "evidence": "evidence"}
+OBJECTIVE_SHORT = {"digestion_plausibility": "digestion plausibility", "coverage": "coverage", "developability_rule": "developability rules"}
 
 
 def objective_name(name: str) -> str:
@@ -415,20 +370,6 @@ def digestion_blocks(d: FoodDossier) -> list:
     out = [("title", title), ("table", ["Protein, residues and digestion route", "Enzyme cutting at its start", "Enzyme cutting at its end", "Cuts still inside it", "Product"], rows, [0.34, 0.15, 0.15, 0.22, 0.14]), ("small", note)]
     if len(routes) > MAX_ROUTE_ROWS:
         out.append(("small", f"{len(routes) - MAX_ROUTE_ROWS} more route(s) are in the JSON dossier."))
-    return out
-
-
-def alignment_blocks(d: FoodDossier) -> list:
-    out = []
-    for label, block in (("this peptide", d.evidence.get("candidate")), ("its template, shown not transferred", d.evidence.get("template"))):
-        a = (block or {}).get("alignment")
-        if not a:
-            continue
-        out += [("title", f"Alignment with the evidence peptide ({label})"), ("mono", [a["aligned_candidate"], a["midline"], a["aligned_reference"]]),
-                ("small", f"Lengths {a['candidate_length']} and {a['reference_length']}; aligned residues "
-                          f"{a['candidate_start']}-{a['candidate_end']} and {a['reference_start']}-{a['reference_end']}; identity {a['identical_positions']} of {a['aligned_columns']} "
-                          f"({number(a['identity'] * 100, 1)}%); coverage {number(a['candidate_coverage'] * 100, 1)}% of the peptide and {number(a['reference_coverage'] * 100, 1)}% of the "
-                          f"evidence peptide; {a['relationship']}.")]
     return out
 
 
@@ -502,23 +443,20 @@ def plain_overview(dossiers: list[FoodDossier]) -> dict:
     top = ["Shortlist for biological review", f"{n} peptide{'s' if n != 1 else ''}. After the shared information page, one page per peptide.", sentence(first.status) + ".",
            EVIDENCE_CLASS["THEORETICAL"] if theoretical else ""]
     rows = [[d.shortlist_position if d.shortlist_position is not None else "-", d.rank, d.sequence, d.length, "Designed" if d.origin_type == "SYNTHETIC_DESIGN" else "Digested",
-             EVIDENCE_TYPE_SHORT.get((d.evidence.get("candidate") or {}).get("evidence_type"), "-"),
              APPLICABILITY.get(d.screening.get("applicability_overall"), words(d.screening.get("applicability_overall", ""))), yes_no(d.provenance.get("any_parent_allergen_source")),
              ige_label(d), ige_score(d), cytotoxicity_output(d), number(d.gut_stability.get("uncut_bond_fraction"), 2), review_label(d)]
             for d in sorted(dossiers, key=lambda d: (d.shortlist_position is None, d.shortlist_position or 0, d.rank))]
     wide = [("title", "Overview"),
-            ("table", ["Shortlist no.", "Rank", "Peptide", "Length", "Origin", "Evidence type", "Applicability", "Parent is an allergen source", "Predicted IgE binding", "IgE-binding score",
-                       "Cytotoxicity output", "Uncut bonds", "Review"], rows, [0.06, 0.04, 0.13, 0.05, 0.06, 0.10, 0.07, 0.08, 0.10, 0.07, 0.08, 0.06, 0.10])]
+            ("table", ["Shortlist no.", "Rank", "Peptide", "Length", "Origin", "Applicability", "Parent is an allergen source", "Predicted IgE binding", "IgE-binding score",
+                       "Cytotoxicity output", "Uncut bonds", "Review"], rows, [0.06, 0.04, 0.15, 0.06, 0.07, 0.08, 0.09, 0.11, 0.08, 0.09, 0.07, 0.10])]
     left = [("title", "Rank, shortlist number and the cut-off at 25"), ("bullets", RANK_VS_SHORTLIST),
             ("title", "How to read the peptide pages"),
             ("bullets", ["Every model value runs from 0 to 1 and is the model's own output for what it predicts: a higher IgE-binding value means more likely to bind IgE, a higher cytotoxicity value "
                          "means more likely to be cytotoxic, and so on. Each page says what a higher value means for each model. Predicted IgE binding is its own risk.",
                          "Applicability is how well a peptide fits what a model was trained on: within range, limited or outside range. Read it before the scores.",
-                         "Evidence type is a sequence relationship to a labelled evidence peptide: exact sequence, contains it, contained in it, or similar. It is never proof of GLP-1 activity, "
-                         "and no evidence means no data, not inactive. The GLP-1 gate is decided by the GLP-1 activity model, which is a prediction and is not validated.",
+                         "The GLP-1 gate is decided by the GLP-1 activity model, which is a prediction and is not validated.",
                          "Uncut bonds: the rules for pepsin, trypsin and chymotrypsin say where each enzyme cuts a peptide chain. The score is the share of the peptide's internal bonds that no rule "
                          "cuts. It is a rule-based prediction and does not measure survival in the gut.",
-                         "A designed variant is an edited copy of a digestion fragment. It is looked up as itself. Its template's evidence is shown separately and is not transferred to it.",
                          "The biology lead's decision does not change the computed rank."])]
     return {"top": top, "wide": wide, "left": left, "right": []}
 
@@ -526,23 +464,18 @@ def plain_overview(dossiers: list[FoodDossier]) -> dict:
 READING_NOTES = [
     "Digestion detail: a cut is shown as the residue before it (with its position in the UniProt entry) | the residue after it, with the enzymes that cut there. Final means no enzyme of the "
     "route can cut inside the fragment; intermediate means one still could. These are rule predictions, not observed by LC-MS/MS.",
-    "Alignment: the top line is the peptide and the bottom line the evidence peptide; | marks an identical position and + a similar one. Identity is identical aligned positions over aligned "
-    "positions. Coverage is the aligned residues over the length of that sequence. A sequence similarity is not experimentally confirmed GLP-1 activity.",
 ]
 
 
 def plain_shared(dossiers: list[FoodDossier]) -> dict:
     """The second page: what is the same for every peptide."""
     first = dossiers[0]
-    controls = [[ROLE.get(c.get("role"), words(c.get("role", ""))), c.get("sequence"), c.get("study"), c.get("assay"), c.get("n_observations")] for c in first.controls]
     top = ["Shared information", "What applies to every peptide on the pages that follow", sentence(first.status) + ".", ""]
-    left = [("title", "Reference controls (proposed by rule)"),
-            ("table", ["Role", "Sequence", "Study", "Assay", "Observations"], controls, [0.19, 0.24, 0.23, 0.16, 0.18]) if controls else ("small", "None."),
-            ("title", "Assay plan: set by the biology lead"),
+    left = [("title", "Assay plan: set by the biology lead"),
             ("text", f"Primary endpoint: {first.assay_plan.get('primary_endpoint', '')}. Material: {first.assay_plan.get('material_type', '')}. "
                      "The same cells, one row per candidate, are in the experiment sheet (CSV)."),
             ("blank", [ASSAY.get(k.split(" (")[0], words(k)) for k in first.assay_plan.get("set_by_biology_lead", {})])]
-    left += [("title", "How to read the digestion and alignment blocks"), ("bullets", READING_NOTES)]
+    left += [("title", "How to read the digestion blocks"), ("bullets", READING_NOTES)]
     right = [("title", "Not established"), ("bullets", list(first.not_established)),
              ("title", "Limitations that apply to every peptide"), ("bullets", shared_limits(dossiers) or ["None recorded."])]
     return {"top": top, "left": left, "right": right}

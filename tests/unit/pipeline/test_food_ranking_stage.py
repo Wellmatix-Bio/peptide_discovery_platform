@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 from collections import Counter
 import json
-import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from food.c_discovery import settings  # noqa: E402
 from food.c_discovery.screening import checks  # noqa: E402
-from food.shared.dossier_pdf import split_outside_brackets  # noqa: E402
 from food.pipeline.stages import ranking as ranking_stage  # noqa: E402
 from food.pipeline.stages.ranking import FoodRankingDecision  # noqa: E402
 
@@ -72,7 +70,6 @@ SCREEN = [
     "evidence_grade",
     "evidence_basis",
     "digestion_support",
-    "prior_art_alert",
     "parent_allergen_flag",
 ]
 NUMERIC = {
@@ -135,23 +132,18 @@ def ranked():
     return stage, out
 
 
-def test_the_same_peptides_are_ranked_in_the_same_order(ranked):
-    _, out = ranked
-    assert [c.sequence for c in out] == [r["sequence"] for r in RANKED]
+def test_the_ranking_is_complete_and_no_longer_uses_the_evidence_lookup(ranked):
+    stage, out = ranked
     assert [c.predictions["ranking"]["rank"] for c in out] == list(range(1, 26))
+    assert len({c.sequence for c in out}) == 25 and {c.sequence for c in out} <= {r["sequence"] for r in POOL}
+    assert not any("evidence" in c.predictions["ranking"] or "applicability_evidence" in c.predictions["ranking"] for c in out)
 
 
-def test_objectives_gate_and_cluster_counts_match(ranked):
-    stage, _ = ranked
-    assert stage.facts["objectives_used"] == RUN["objectives_used"]
-    assert (
-        stage.facts["n_pareto_fronts"] == RUN["n_pareto_fronts"]
-        and stage.facts["n_clusters"] == RUN["n_clusters"]
-    )
-    assert (
-        stage.gate["glp1_active_in_final"] == RUN["selection"]["direct_in_final"]
-        and stage.gate["shortfall"] == RUN["selection"]["shortfall"]
-    )
+def test_the_objectives_are_the_phase_1_ones_without_evidence_and_the_gate_counts_are_consistent(ranked):
+    stage, out = ranked
+    assert stage.facts["objectives_used"] == [o for o in RUN["objectives_used"] if o != "evidence"]
+    assert stage.gate["glp1_active_in_final"] == sum(c.predictions["ranking"]["glp1_gate_passed"] for c in out)
+    assert stage.gate["shortfall"] == max(0, stage.gate["min_glp1_active_requested"] - stage.gate["glp1_active_in_final"])
 
 
 def test_derived_fields_match_phase_1(ranked):
@@ -159,17 +151,14 @@ def test_derived_fields_match_phase_1(ranked):
     text = [
         "developability_basis",
         "developability_flagged_models",
-        "applicability_evidence",
         "applicability_stability",
-        "applicability_overall",
-        "applicability_assessed",
-        "applicability_not_assessed",
         "glp1_classifier_status",
-        "pareto_front",
-        "cluster",
     ]
-    number = ["digestion_plausibility", "coverage", "developability"]
-    for c, want in zip(out, RANKED):
+    number = ["digestion_plausibility", "developability"]
+    phase_1 = {r["sequence"]: r for r in RANKED}
+    shared = [(c, phase_1[c.sequence]) for c in out if c.sequence in phase_1]  # the ranking changed on purpose, so only the peptides Phase 1 also ranked are compared
+    assert len(shared) >= 10
+    for c, want in shared:
         got = c.predictions["ranking"]
         assert got["glp1_gate_passed"] == (want["evidence_gate"] == "direct"), want[
             "sequence"
@@ -210,42 +199,15 @@ def test_derived_fields_match_phase_1(ranked):
             )
 
 
-KEPT_BITS = (
-    "Pareto front",
-    "near pool-best",
-    "weak on",
-    "applicability:",
-    "prior-art alert",
-    "liabilities",
-)
-
-
-def kept(rationale: str) -> list[str]:
-    """The parts of a rationale that did not change: the evidence wording and the old 'evidence gate:' prefix are left out."""
-    bits = [
-        (
-            b.split("evidence gate: ", 1)[-1].split("; ", 1)[-1]
-            if b.startswith("evidence gate:")
-            else b
-        )
-        for b in split_outside_brackets(rationale)
-    ]
-    return [b for b in bits if b.startswith(KEPT_BITS)]
-
-
-def test_the_rationale_keeps_phase_1_wording_apart_from_the_evidence_sentences(ranked):
+def test_the_rationale_has_no_evidence_sentence_and_keeps_its_other_parts(ranked):
     _, out = ranked
-    for c, want in zip(out, RANKED):
-        assert kept(c.predictions["ranking"]["rationale"]) == kept(
-            want["rationale"]
-        ), want["sequence"]
-        assert (
-            "evidence gate" not in c.predictions["ranking"]["rationale"]
-            and "direct" not in c.predictions["ranking"]["rationale"].lower()
-        )
+    for c in out:
+        rationale = c.predictions["ranking"]["rationale"]
+        assert rationale.startswith("Pareto front") and "applicability:" in rationale
+        assert "evidence" not in rationale.lower() and "GLP-1 gate" not in rationale and "direct" not in rationale.lower()
 
 
-def test_the_limitations_say_what_the_uncut_bond_fraction_and_the_evidence_are_and_are_not(
+def test_the_limitations_say_what_the_uncut_bond_fraction_and_the_glp1_model_are_and_are_not(
     ranked,
 ):
     _, out = ranked
@@ -255,13 +217,13 @@ def test_the_limitations_say_what_the_uncut_bond_fraction_and_the_evidence_are_a
             "the uncut-bond fraction comes from Expasy protease rules",
             "does not measure survival in the gut",
             "a model that did not run is never counted as a pass",
-            "a sequence relationship, not proof of GLP-1 activity",
-            "no match means no data, not inactive",
+            "the GLP-1 activity model is a prediction and is not validated",
         ):
             assert must in text, must
+        assert "labelled peptides" not in text
 
 
-def test_the_shortlist_keeps_its_properties_and_every_ranked_peptide_has_a_reason_and_the_controls_match_phase_1(
+def test_the_shortlist_keeps_its_properties_and_every_ranked_peptide_has_a_reason(
     ranked,
 ):
     stage, out = (
@@ -286,10 +248,6 @@ def test_the_shortlist_keeps_its_properties_and_every_ranked_peptide_has_a_reaso
             r["shortlist_reason"].startswith("on the shortlist")
             == (r["shortlist_position"] is not None)
         )
-    assert {c["role"] for c in stage.controls} == {
-        "positive_control",
-        "negative_control",
-    } and len(stage.controls) == 2 * settings.N_CONTROLS
 
 
 def test_a_run_with_no_candidates_ranks_nothing():

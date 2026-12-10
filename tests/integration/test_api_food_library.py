@@ -139,10 +139,12 @@ def vertex(monkeypatch):
     monkeypatch.setattr(api, "DEV_MODE", False)
     objects = {f"gs://test/models/{f}": "{}" for f in FOOD_REQUIRED_WEIGHT_FILES}
     job = SimpleNamespace(name="projects/123/locations/us-central1/customJobs/77", state=SimpleNamespace(name="JOB_STATE_RUNNING"), error=SimpleNamespace(message=""))
-    monkeypatch.setattr(api, "job_client", lambda: SimpleNamespace(create_custom_job=lambda **kw: job, cancel_custom_job=lambda **kw: None))
+    monkeypatch.setattr(api, "job_client", lambda: SimpleNamespace(create_custom_job=lambda **kw: job, cancel_custom_job=lambda **kw: None, list_custom_jobs=lambda request: []))
     monkeypatch.setattr(api.storage, "write_text", lambda path, data: objects.__setitem__(path, data))
     monkeypatch.setattr(api.storage, "read_text", lambda path: objects[path])
     monkeypatch.setattr(api.storage, "exists", lambda path: path in objects)
+    monkeypatch.setattr(api.storage, "read_text_versioned", lambda path: (objects[path], objects[path]) if path in objects else (_ for _ in ()).throw(FileNotFoundError(path)))
+    monkeypatch.setattr(api.storage, "write_text_if_version", lambda path, data, version: objects.get(path) == version and not objects.__setitem__(path, data))
     return TestClient(api.app), objects
 
 

@@ -99,8 +99,6 @@ def test_applicability_is_worst_case_and_never_hidden():
     assert checks.worst(["in_domain", "limited", "in_domain"]) == "limited"
     assert checks.worst(["in_domain", "out_of_domain"]) == "out_of_domain"
     assert checks.worst(["not_run"]) == "not_run"
-    assert checks.evidence_applicability({"evidence_match": "none", "evidence_similarity": 0.3}) == "out_of_domain"
-    assert checks.evidence_applicability({"evidence_match": "near", "evidence_similarity": 0.8}) == "in_domain"
     assert checks.stability_applicability({"length": 8, "uncut_bond_fraction": 0.5}) == "limited"
     assert checks.stability_applicability({"length": 8, "uncut_bond_fraction": float("nan")}) == "not_run"
 

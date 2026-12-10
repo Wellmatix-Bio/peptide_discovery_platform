@@ -99,12 +99,7 @@ def test_stage_a_fields_match_phase_1_for_the_sample():
             "gravy",
             "liabilities",
             "n_liabilities",
-            "evidence_match",
-            "evidence_grade",
-            "evidence",
-            "nearest_positive_sim",
             "digestion_support",
-            "prior_art_alert",
         ):
             if k in r:
                 assert str(got[k]) == r[k] or float(got[k]) == pytest.approx(
@@ -173,79 +168,21 @@ def test_the_parent_allergen_flag_comes_from_the_protein_library(flag, expected)
     assert c.predictions["screening"]["parent_allergen_flag"] == expected
 
 
-def test_a_generated_peptide_is_looked_up_as_itself_and_its_template_evidence_is_shown_but_never_transferred():
-    from food.c_discovery.evidence import EvidenceLookup, load_evidence
-
-    lookup = EvidenceLookup(load_evidence())
-    row = next(
-        r for r in SAMPLE if not r["exclusion"] and r["evidence_match"] == "near"
-    )
-    template = lookup.lookup(row["sequence"])
-    assert template["evidence_type"] == "SEQUENCE_SIMILARITY"
-    c = candidate(row)
+def test_screening_stores_no_evidence_lookup_fields_for_a_digested_or_a_designed_peptide():
+    row = next(r for r in SAMPLE if not r["exclusion"])
     gen = FoodPeptideCandidate(
         id="PEP-0000000000B1",
         sequence="AAKVLE",
         origin_type="SYNTHETIC_DESIGN",
-        parents=c.parents,
-        predictions={
-            "generation": {
-                "template_sequence": row["sequence"],
-                "edits": "A1>S",
-                "guide_peptide": "LKPT",
-                "sim_to_guide": 0.8,
-            }
-        },
+        parents=candidate(row).parents,
+        predictions={"generation": {"template_sequence": row["sequence"]}},
     )
     stage = Screening([("allergenicity", "safety", Fake())])
-    (out,) = stage.run([gen], StageConfig(), SimpleNamespace())
-    s, own = out.predictions["screening"], lookup.lookup("AAKVLE")
-    assert (
-        s["evidence_applies_to"],
-        s["template_evidence_applies_to"],
-        s["template_sequence"],
-        s["guide_peptide"],
-    ) == ("CANDIDATE", "TEMPLATE", row["sequence"], "LKPT")
-    # the designed sequence's own lookup is what is scored and labelled ...
-    assert (s["evidence_type"], s["evidence_peptide"], s["evidence"]) == (
-        own["evidence_type"],
-        own["evidence_peptide"],
-        own["evidence"],
-    )
-    # ... and the template's evidence is only reported next to it
-    assert (s["template_evidence_type"], s["template_evidence_peptide"]) == (
-        template["evidence_type"],
-        template["evidence_peptide"],
-    )
-    assert "evidence_basis" not in s
-
-
-def test_a_designed_peptide_that_equals_an_evidence_peptide_is_an_exact_sequence_match_of_its_own():
-    from food.c_discovery.evidence import load_evidence
-
-    known = next(e for e in load_evidence() if e["direction"] == "positive")["sequence"]
-    row = next(r for r in SAMPLE if not r["exclusion"])
-    gen = FoodPeptideCandidate(
-        id="PEP-0000000000B2",
-        sequence=known,
-        origin_type="SYNTHETIC_DESIGN",
-        parents=candidate(row).parents,
-        predictions={
-            "generation": {
-                "template_sequence": row["sequence"],
-                "edits": "A1>S",
-                "guide_peptide": "LKPT",
-                "sim_to_guide": 0.8,
-            }
-        },
-    )
-    (out,) = Screening([("allergenicity", "safety", Fake())]).run(
-        [gen], StageConfig(), SimpleNamespace()
-    )
-    assert (
-        out.predictions["screening"]["evidence_type"] == "EXACT_SEQUENCE"
-        and out.predictions["screening"]["evidence_applies_to"] == "CANDIDATE"
-    )
+    outs = stage.run([candidate(row), gen], StageConfig(), SimpleNamespace())
+    assert outs
+    for c in outs:
+        s = c.predictions["screening"]
+        assert not [k for k in s if k.startswith(("evidence", "template_evidence", "nearest_"))]
 
 
 SEQS = [

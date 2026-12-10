@@ -1608,45 +1608,64 @@ def _create_local_food_job(
     return _food_response(request, fi, LOCAL_JOB_PREFIX + run_id, run_dir)
 
 
-CLAIM_WAIT_SECONDS = 60  # how long a second request waits for the first one to finish creating its job
-CLAIM_STALE_SECONDS = 300  # a claim older than this has lost its owner (a creation takes seconds), so another request may take it
-CREATE_ATTEMPTS = 3  # tries at create_custom_job when Vertex may have made the job without answering
-CREATE_RETRY_WAIT_SECONDS = 3  # lets Vertex's job list catch up before it is searched again
-#: Errors after which the job may or may not exist; any other error means Vertex refused it.
+CLAIM_WAIT_SECONDS = 60  # how long a call looks for a job another call (or its own lost reply) may have created before answering 409
+CREATE_RETRY_WAIT_SECONDS = 3  # between two looks for that job, so Vertex's job list can catch up
+#: Errors after which the job may or may not exist; any other Google error means Vertex refused it.
 _CREATE_UNSURE = (DeadlineExceeded, ServiceUnavailable, InternalServerError, GatewayTimeout)
 
-
-def _claim_is_open(text: str) -> bool:
-    """A claim can be taken when its owner gave up (`failed`) or has been silent too long to still be working (`creating <unix seconds>`)."""
-    if text == "failed":
-        return True
-    try:
-        return time.time() - int(text.split()[1]) > CLAIM_STALE_SECONDS
-    except (IndexError, ValueError):
-        return True  # no readable time: nothing says the owner is alive
+#: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
+#:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another
+#:   `job <full job name> <fingerprint>`      Vertex made the job; its config may still need publishing
+#:   `rejected <unix seconds> <fingerprint>`  Vertex refused the create, so no job exists and a new reservation may follow
+#: `failed` and `creating <seconds>` with no fingerprint come from earlier versions; they are read like `creating`.
+#: Nothing, however old, turns `creating` back into permission to create: only a lookup can resolve it.
 
 
-def _claim_request(path: str) -> bool:
-    """True when this call now owns creating the request's job, False when another call already does."""
+def _fingerprint(*parts) -> str:
+    """Identifies what the caller asked for, so a request_id reused for something else is refused rather than given the first request's job."""
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _read_claim(path: str) -> tuple[list[str], str | None]:
     try:
         text, version = storage.read_text_versioned(path)
     except FileNotFoundError:
-        text, version = None, None
-    if version is not None and not _claim_is_open(text):
+        return [], None
+    return text.split(), version
+
+
+def _same_request(claim: list[str], fingerprint: str) -> None:
+    if len(claim) > 2 and claim[2] != fingerprint:
+        raise HTTPException(409, "This request_id was already used for a different request")
+
+
+def _claim_request(path: str, fingerprint: str) -> bool:
+    """True only for the one call that wrote the claim, the sole call allowed to send create_custom_job; False for every other call, whatever the claim's age."""
+    claim, version = _read_claim(path)
+    if version is not None and claim[:1] != ["rejected"]:
         return False
-    return storage.write_text_if_version(path, f"creating {int(time.time())}", version)  # atomic on GCS: of two simultaneous claims one gets False
+    return storage.write_text_if_version(path, f"creating {int(time.time())} {fingerprint}", version)  # atomic on GCS: of two simultaneous claims one gets False
 
 
-def _claim_or_first_job(path: str, request_id: str, first_job):
-    """None when this call now owns creating the request's job. Otherwise the job the first call started, waited for if it is still being created; 409 when it takes too long."""
-    deadline = time.monotonic() + CLAIM_WAIT_SECONDS
-    while not _claim_request(path):
-        if (existing := first_job()) is not None:
-            return existing
-        if time.monotonic() > deadline:
-            raise HTTPException(409, f"The job for request {request_id} is still being created; send the request again in a moment")
-        time.sleep(1)
-    return None
+def _reject_claim(path: str, fingerprint: str) -> None:
+    """Vertex refused the create. Conditional, so a late writer cannot overwrite a claim that has moved on."""
+    try:
+        claim, version = _read_claim(path)
+        if claim[:1] == ["creating"]:
+            storage.write_text_if_version(path, f"rejected {int(time.time())} {fingerprint}", version)
+    except Exception:
+        logging.exception("Could not record the refusal in %s", path)
+
+
+def _record_job(path: str, name: str, fingerprint: str) -> str:
+    """Keep the job name in the claim so a failed config upload or a restart can finish the same job; the name already recorded wins."""
+    for _ in range(3):
+        claim, version = _read_claim(path)
+        if claim[:1] == ["job"]:
+            return claim[1]
+        if storage.write_text_if_version(path, f"job {name} {fingerprint}", version):
+            return name
+    return name
 
 
 def _request_key(request_id: str) -> str:
@@ -1654,32 +1673,54 @@ def _request_key(request_id: str) -> str:
     return hashlib.sha256(request_id.encode()).hexdigest()[:40]
 
 
-def _live_vertex_job(client, parent: str, pipeline: str, request_id: str):
-    """The job already started for this request_id and pipeline, or None. A reply lost on its way back leaves a job the API never heard about; a finished one is not this request's job any more."""
+def _known_job(client, parent: str, pipeline: str, request_id: str, claim_path: str, fingerprint: str, staged) -> str | None:
+    """The full name of the job this request started, from its claim, its published config or Vertex's list (finished jobs included), or None. Never creates."""
+    claim, _ = _read_claim(claim_path)
+    _same_request(claim, fingerprint)
+    if claim[:1] == ["job"]:
+        return claim[1]
+    if (name := staged()) is not None:
+        return name
     labels = f'labels.request-key="{_request_key(request_id)}" AND labels.pipeline="{pipeline}"'
-    for job in client.list_custom_jobs(request={"parent": parent, "filter": labels}):
-        if job.state.name not in TERMINAL_VERTEX_STATES:
-            return job
-    return None
+    try:
+        found = list(client.list_custom_jobs(request={"parent": parent, "filter": labels}))
+    except GoogleAPICallError as exc:
+        logging.warning("Could not list jobs for %s: %s", request_id, exc)
+        return None
+    if len(found) > 1:
+        raise HTTPException(409, f"Request {request_id} matches more than one Vertex job; it needs review: {', '.join(j.name for j in found)}")
+    return _record_job(claim_path, found[0].name, fingerprint) if found else None
 
 
-def _create_or_find_vertex_job(client, parent: str, pipeline: str, request_id: str, custom_job: dict):
-    """Create the job, or find the one an earlier try already made. Searched before every try and once after the last, because a timeout does not say whether Vertex made the job."""
-    last = None
-    for attempt in range(CREATE_ATTEMPTS):
+def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: dict, claim_path: str, fingerprint: str, staged) -> str:
+    """The full name of the request's Vertex job. Only the call that wins the claim sends create_custom_job, once; every other path, and the winner after a create that did not answer, only looks the job up."""
+    if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
+        return name  # a job from before claims existed, or one another call just made
+    if _claim_request(claim_path, fingerprint):
+        try:
+            job = client.create_custom_job(parent=parent, custom_job=custom_job, retry=None)  # retry=None: the client must not resend it either
+        except GoogleAuthError:
+            _reject_claim(claim_path, fingerprint)  # raised before anything was sent
+            raise
+        except GoogleAPICallError as exc:
+            if not isinstance(exc, _CREATE_UNSURE):
+                _reject_claim(claim_path, fingerprint)
+                raise
+            logging.warning("create_custom_job for %s did not answer: %s", request_id, exc)
+        except Exception:
+            logging.exception("create_custom_job for %s failed in an unknown way", request_id)
+        else:
+            try:
+                return _record_job(claim_path, job.name, fingerprint)
+            except Exception:
+                logging.exception("Could not record job %s in %s", job.name, claim_path)
+                return job.name
+    for attempt in range(int(CLAIM_WAIT_SECONDS // CREATE_RETRY_WAIT_SECONDS) + 1):
         if attempt:
             time.sleep(CREATE_RETRY_WAIT_SECONDS)
-        if (job := _live_vertex_job(client, parent, pipeline, request_id)) is not None:
-            return job
-        try:
-            return client.create_custom_job(parent=parent, custom_job=custom_job)
-        except _CREATE_UNSURE as exc:
-            logging.warning("create_custom_job for %s did not answer (try %d of %d): %s", request_id, attempt + 1, CREATE_ATTEMPTS, exc)
-            last = exc
-    time.sleep(CREATE_RETRY_WAIT_SECONDS)
-    if (job := _live_vertex_job(client, parent, pipeline, request_id)) is not None:
-        return job
-    raise last
+        if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
+            return name
+    raise HTTPException(409, f"The job for request {request_id} may still be being created; send the request again in a moment. Do not start a new request.")
 
 
 def _create_vertex_food_job(
@@ -1694,23 +1735,19 @@ def _create_vertex_food_job(
     )
     claim_path = storage.join(artifacts, "requests", "food", request.request_id, "claim")  # apart from the config: the worker waits for the config to not exist yet, and cannot read a marker
     # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
-    def first_job() -> FoodCreateResponse | None:
+    def staged_job() -> str | None:
         if not storage.exists(staging_config_path):
             return None
         try:
             stored = json.loads(storage.read_text(staging_config_path))
-            run_id = stored["run_id"]
+            return stored.get("job_name") or f"{parent}/customJobs/{stored['run_id']}"
         except (ValueError, KeyError):
-            return None  # the marker of a job still being created, or unreadable: no job name to return yet
-        return _food_response(
-            request,
-            fi,
-            stored.get("job_name") or f"{parent}/customJobs/{run_id}",
-            storage.join(artifacts, "runs", run_id),
-        )
+            return None  # unreadable: no job name to return yet
 
-    if (existing := first_job()) is not None:
-        return existing
+    fingerprint = _fingerprint("food", request.model_dump(exclude={"request_id"}))
+    _same_request(_read_claim(claim_path)[0], fingerprint)
+    if (name := staged_job()) is not None:
+        return _food_response(request, fi, name, storage.join(artifacts, "runs", name.rsplit("/", 1)[-1]))
 
     models = required("VERTEX_MODEL_STORE")
     image = required("WORKER_FOOD_IMAGE_URI")
@@ -1732,11 +1769,6 @@ def _create_vertex_food_job(
         raise HTTPException(
             503, f"Model weights missing from {models}: {', '.join(missing)}"
         )
-
-    # The request is claimed before the job is created; a request that loses the claim waits for the first one's job and returns it.
-    if (existing := _claim_or_first_job(claim_path, request.request_id, first_job)) is not None:
-        return existing
-    started = False
 
     custom_job = {
         "display_name": f"ai-peptide-discovery-food-{request.request_id[:12]}",
@@ -1776,14 +1808,14 @@ def _create_vertex_food_job(
     }
     try:
         client = job_client()
-        job = _create_or_find_vertex_job(client, parent, "food", request.request_id, custom_job)
-        job_id = job.name.rsplit("/", 1)[-1]
+        job_name = _start_job(client, parent, "food", request.request_id, custom_job, claim_path, fingerprint, staged_job)
+        job_id = job_name.rsplit("/", 1)[-1]
         result_path = storage.join(artifacts, "runs", job_id)
         try:
             config = _store_food_input(result_path, fi, request).model_copy(
                 update={
                     "run_id": job_id,
-                    "job_name": job.name,
+                    "job_name": job_name,
                     "artifacts_dir": artifacts,
                     "model_store": models,
                 }
@@ -1793,26 +1825,20 @@ def _create_vertex_food_job(
             storage.write_text(staging_config_path, body)
         except Exception as exc:
             try:
-                client.cancel_custom_job(name=job.name, timeout=30)
+                client.cancel_custom_job(name=job_name, timeout=30)
             except Exception:
                 logging.exception(
-                    "Could not cancel job %s after config upload failed", job.name
+                    "Could not cancel job %s after config upload failed", job_name
                 )
+            # The claim keeps the job's name, so the same request sent again names this job rather than starting another.
             raise HTTPException(
-                502, f"Config upload failed for {job.name}; cancellation requested"
+                502, f"Config upload failed for {job_name}; cancellation requested"
             ) from exc
-        started = True
     except GoogleAuthError as exc:
         raise HTTPException(503, "Google credentials are unavailable") from exc
     except GoogleAPICallError as exc:
         raise HTTPException(502, str(exc)) from exc
-    finally:
-        if not started:
-            try:
-                storage.write_text(claim_path, "failed")  # nothing was started: let the retry through
-            except Exception:
-                logging.exception("Could not release the claim %s", claim_path)
-    return _food_response(request, fi, job.name, result_path)
+    return _food_response(request, fi, job_name, result_path)
 
 
 @app.post(

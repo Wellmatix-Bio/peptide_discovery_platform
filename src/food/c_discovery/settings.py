@@ -45,7 +45,7 @@ SCORING_APPLICABILITY = ("in_domain", "limited")  # an out-of-domain model does 
 
 
 # Selection (defaults awaiting sign-off).
-MIN_GLP1_ACTIVE = 15  # of FINAL_COUNT: ranked candidates needing to pass the GLP-1 gate, which the GLP-1 activity model decides (it calls the peptide active, in its scope); a judgement call, not derived from data
+MIN_GLP1_ACTIVE = FINAL_COUNT  # every ranked candidate must pass the GLP-1 gate (the GLP-1 activity model calls it active, in its scope); fewer are returned if fewer exist
 MAX_PER_PARENT_CLUSTER = 3  # protein-family diversity
 
 # Biology shortlist.

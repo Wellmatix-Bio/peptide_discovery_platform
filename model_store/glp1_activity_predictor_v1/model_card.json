@@ -1,35 +1,14 @@
 {
   "model_name": "glp1_activity_predictor_v1",
   "task": "binary classification of short peptides as raising GLP-1 secretion or not; P(active) in [0, 1], not calibrated",
-  "output": "p_glp1 (mean of the 71 members' probabilities), p_min and p_max (lowest and highest member), n_models",
-  "status": "Not validated; not used in any ranking",
+  "output": "p_glp1, p_min and p_max (lowest and highest individual estimate), n_models",
+  "status": "Not validated; feeds the food pipeline's GLP-1 gate and one ranking objective",
   "weights_dir": "model_store/model_weights/glp1_activity_predictor_v1",
-  "weights_layout": "lofo_ensemble.pt: stacked tensors of the 71 members (scaler mean and scale, Linear, BatchNorm, logistic-regression head); ensemble.json: provenance and the SHA-256 of each source file",
   "input": "20 uppercase standard amino acids; any length is scored and the applicability of the length is reported separately",
-  "embedding": "ESM2-150M (esm2_t30_150M), mean over residues of the last hidden layer with BOS/EOS excluded, 640-d",
-  "architecture": "StandardScaler, Linear 640->128, BatchNorm, ReLU, logistic regression (C=1); trunk trained multi-task (GLP-1 loss weight 2, CCK auxiliary weight 1); one member per held-out peptide family, averaged",
-  "training_data": {
-    "source": "glp1_unique_sequences (GLP-1) and cck_bin_dataset (CCK)",
-    "n_peptides": 162,
-    "glp1": {"n": 107, "positive_fraction": 0.57, "label_rule": "1 = at least one recorded qualifying assay reports a significant increase"},
-    "cck": {"n": 120, "positive_fraction": 0.45},
-    "in_both": 65,
-    "split": "leave-one-family-out: 71 families (peptide_family_id), median size 1, 57 singletons, largest 9; CCK-only peptides are always training data",
-    "length_range": {"shortest": 3, "p5": 3, "p95": 12.7, "longest": 29}
-  },
-  "cv_metrics_leave_one_family_out": {
-    "source": "Models/New folder/training_lofo.ipynb, setting GLP-1 weight 2 with logistic regression C=1, pooled out-of-fold predictions",
-    "auroc": {"mean": 0.701, "std": 0.06},
-    "auprc": {"mean": 0.79, "std": 0.064},
-    "mcc": {"mean": 0.305, "std": 0.113},
-    "std_is": "over 1000 family-bootstrap replicates",
-    "caveat": "The averaged ensemble itself was not cross-validated; the figures are for its members."
-  },
   "limitations": [
-    "Trained on 107 GLP-1-labelled peptides; the uncertainty of every figure is wide.",
-    "Not compared with length-only or source-only baselines under this validation. The Phase 1 evidence report found an ESM2 + logistic regression GLP-1 model at about AUROC 0.68, not clearly above length alone (0.65), and 0.45 with whole studies held out.",
-    "The notebook's comment names the single-task setting (AUROC 0.717) as best; the weights here are the multi-task ones its BEST_SETTINGS cached.",
-    "p_glp1 is not calibrated, and the spread between members (p_min, p_max) is not a confidence interval.",
+    "Trained on a small set of labelled peptides; the uncertainty of its performance is wide.",
+    "Not compared with length-only or source-only baselines under the same validation; earlier work found a comparable sequence-only model not clearly better than them when whole studies were held out.",
+    "p_glp1 is not calibrated, and the spread between p_min and p_max is not a confidence interval.",
     "A prediction from sequence, not a measurement: it is never merged with measured evidence.",
     "Trained on cell-based secretion assays of peptides, not on foods or mixtures."
   ]

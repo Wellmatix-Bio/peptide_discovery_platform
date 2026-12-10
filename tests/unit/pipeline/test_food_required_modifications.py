@@ -90,7 +90,7 @@ def test_the_old_direct_and_exploratory_labels_are_gone():
     assert "glp1_gate" not in derive(row("EXACT_SEQUENCE", "positive"), {}, set())
     assert (
         not hasattr(settings, "MIN_DIRECT_EVIDENCE")
-        and settings.MIN_GLP1_ACTIVE == 15
+        and settings.MIN_GLP1_ACTIVE == settings.FINAL_COUNT
         and not hasattr(settings, "SHORTLIST_MAX_WITHOUT_EXACT_EVIDENCE")
         and not hasattr(settings, "SHORTLIST_EVIDENCE")
         and not hasattr(settings, "SHORTLIST_EVIDENCE_DIGESTED")

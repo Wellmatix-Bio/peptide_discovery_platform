@@ -29,6 +29,9 @@ FIX = Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1"
 EVIDENCE_MD5 = "a3ede6f56006836c384657b3dc680304"
 
 
+PHASE1_MIN_GLP1_ACTIVE = 15  # the fixtures were made with 15 of 25; the pipeline now asks for all 25
+
+
 def read(name: str) -> list[dict]:
     with open(FIX / name, encoding="utf-8") as f:
         return list(csv.DictReader(f))
@@ -111,7 +114,7 @@ def test_ranking_picks_the_same_peptides_in_the_same_order_as_phase_1():
     objs = RUN["objectives_used"]
     clusters = ranking.cluster([c["sequence"] for c in pool])
     parents = [shortlist.first_parent_cluster(c) for c in pool]
-    chosen, gate, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, settings.MIN_GLP1_ACTIVE)
+    chosen, gate, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, PHASE1_MIN_GLP1_ACTIVE)
     assert [pool[i]["sequence"] for i in chosen] == [r["sequence"] for r in RANKED]
     assert gate["glp1_active_in_final"] == RUN["selection"]["direct_in_final"]
     assert gate["shortfall"] == RUN["selection"]["shortfall"]
@@ -133,7 +136,7 @@ def test_the_rationale_keeps_phase_1_wording_apart_from_the_evidence_sentences()
     objs = RUN["objectives_used"]
     clusters = ranking.cluster([c["sequence"] for c in pool])
     parents = [shortlist.first_parent_cluster(c) for c in pool]
-    chosen, _, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, settings.MIN_GLP1_ACTIVE)
+    chosen, _, per = ranking.pareto_pick_selection(pool, objs, clusters, parents, settings.FINAL_COUNT, PHASE1_MIN_GLP1_ACTIVE)
     best = {o: max(c[o] for c in pool) for o in objs}
     for k, c in enumerate(pool):
         c["cluster"], c["n_fronts"], c["pareto_front"] = int(clusters[k]), per["n_fronts"], per["pareto_front"][k]

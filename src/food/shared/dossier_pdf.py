@@ -327,7 +327,7 @@ RANK_VS_SHORTLIST = [
     "A peptide is left off when a model itself calls it cytotoxic, aggregation-prone, insoluble or hard to synthesise, when 3 higher-ranked peptides "
     "of the same parent protein family are already on the list, or when 4 designed peptides are already on it. The reason for each peptide is in the results.",
     "Why a peptide is among the 25: the 400 best peptides of the whole pool go to the models. The 25 are then picked front by front (a front is a group of peptides that no other peptide beats on "
-    "every score), at most 2 from one sequence cluster and 3 from one parent protein family, and 15 that the GLP-1 activity model calls active are asked for first. If fewer exist, "
+    "every score), at most 2 from one sequence cluster and 3 from one parent protein family, and all 25 are asked to be peptides the GLP-1 activity model calls active. If fewer exist, "
     "the shortfall is reported. A peptide outside the 25 is not listed, and no reason is stored for it.",
 ]
 

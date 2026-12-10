@@ -115,11 +115,12 @@ def test_a_job_the_first_attempt_started_but_never_reported_is_adopted_not_dupli
     assert json.loads(objects[FOLDER + "config.json"])["run_id"] == "789"
 
 
-def test_a_finished_job_with_the_same_request_id_is_not_adopted(service):
+def test_a_finished_job_with_the_same_request_id_is_adopted_not_duplicated(service):
     client, objects, _, _ = service
-    client.sdk.listed.append(_vertex_job("projects/123/locations/us-central1/customJobs/789", "JOB_STATE_CANCELLED"))
-    assert client.post(f"{BASE}/create", json=BODY).json()["job_id"] == JOB
-    assert len(client.created) == 1
+    finished = "projects/123/locations/us-central1/customJobs/789"
+    client.sdk.listed.append(_vertex_job(finished, "JOB_STATE_SUCCEEDED"))
+    assert client.post(f"{BASE}/create", json=BODY).json()["job_id"] == finished
+    assert client.created == []
 
 
 def test_the_job_carries_an_exact_key_for_its_request_id(service):
@@ -144,25 +145,30 @@ def test_a_second_request_gets_the_job_the_first_finishes_creating(service, monk
     assert response.status_code == 202 and response.json()["job_id"] == JOB and client.created == []
 
 
-def test_a_claim_whose_owner_went_silent_is_taken_over(service):
+def test_a_claim_however_old_never_lets_a_second_create_through(service, monkeypatch):
     client, objects, _, _ = service
-    objects[FOLDER + "claim"] = f"creating {int(time.time()) - api.CLAIM_STALE_SECONDS - 1}"
-    assert client.post(f"{BASE}/create", json=BODY).json()["job_id"] == JOB
-    assert len(client.created) == 1
+    objects[FOLDER + "claim"] = "creating 1"
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    assert client.created == []
 
 
-def test_a_failed_attempt_releases_the_claim_for_the_retry(service, monkeypatch):
+def test_a_failed_config_upload_keeps_the_job_and_a_retry_names_the_same_job(service, monkeypatch):
     client, objects, _, _ = service
+    write = api.storage.write_text
 
-    def write(path, data):
+    def broken(path, data):
         if "/runs/" in path:
             raise OSError("bucket unavailable")
         objects[path] = data
 
-    monkeypatch.setattr(api.storage, "write_text", write)
+    monkeypatch.setattr(api.storage, "write_text", broken)
     assert client.post(f"{BASE}/create", json=BODY).status_code == 502
-    assert objects[FOLDER + "claim"] == "failed" and FOLDER + "config.json" not in objects
-    assert api._claim_request(FOLDER + "claim")
+    assert objects[FOLDER + "claim"].startswith(f"job {JOB} ") and FOLDER + "config.json" not in objects
+    monkeypatch.setattr(api.storage, "write_text", write)
+    again = client.post(f"{BASE}/create", json=BODY)
+    assert again.status_code == 202 and again.json()["job_id"] == JOB
+    assert len(client.created) == 1
 
 
 def test_a_create_that_timed_out_after_vertex_made_the_job_returns_that_job(service, monkeypatch):
@@ -180,7 +186,7 @@ def test_a_create_that_timed_out_after_vertex_made_the_job_returns_that_job(serv
     assert response.status_code == 202 and response.json()["job_id"] == made and len(client.created) == 1
 
 
-def test_a_create_that_never_answers_stops_after_three_tries_and_releases_the_claim(service, monkeypatch):
+def test_a_create_that_did_not_answer_is_never_sent_again(service, monkeypatch):
     client, objects, _, _ = service
     monkeypatch.setattr(api.time, "sleep", lambda s: None)
 
@@ -189,8 +195,40 @@ def test_a_create_that_never_answers_stops_after_three_tries_and_releases_the_cl
         raise ServiceUnavailable("no answer")
 
     client.sdk.create_custom_job = create
-    assert client.post(f"{BASE}/create", json=BODY).status_code == 502
-    assert len(client.created) == api.CREATE_ATTEMPTS and objects[FOLDER + "claim"] == "failed"
+    for _ in range(3):  # an empty list does not prove the create failed, however often it is asked and whatever the claim's age
+        assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+        objects[FOLDER + "claim"] = "creating 1 " + objects[FOLDER + "claim"].split()[2]
+    assert len(client.created) == 1 and client.created[0]["retry"] is None
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["visible", "late"])
+def test_late_first_create_never_submits_a_second_job(service, monkeypatch, late):
+    """The first create times out; a lookup taken before it lands is empty; it then lands. No second create may follow."""
+    client, objects, _, _ = service
+    accepted, in_flight = [], []
+
+    def create(**kwargs):
+        client.created.append(kwargs)
+        job = _vertex_job(f"{kwargs['parent']}/customJobs/{700 + len(client.created)}", "JOB_STATE_PENDING")
+        if len(client.created) == 1:
+            (in_flight if late else accepted).append(job)
+            raise DeadlineExceeded("first create outcome is unknown")
+        accepted.append(job)
+        return job
+
+    def list_jobs(request):
+        snapshot = list(accepted)
+        if in_flight:
+            accepted.append(in_flight.pop())
+        return snapshot
+
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    client.sdk.create_custom_job = create
+    client.sdk.list_custom_jobs = list_jobs
+    response = client.post(f"{BASE}/create", json=BODY)
+    assert response.status_code == 202, response.text
+    assert len(client.created) == 1 and len(accepted) == 1
+    assert response.json()["job_id"] == accepted[0].name and accepted[0].name.endswith("/701")
 
 
 def test_a_create_that_vertex_refused_is_not_tried_again(service):

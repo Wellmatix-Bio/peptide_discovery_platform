@@ -355,13 +355,13 @@ def test_missing_job(service):
 
 def test_submit_failure_is_not_reported_as_success(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
-    monkeypatch.setattr(api.time, "sleep", lambda s: None)  # the create is tried three times, with a wait between
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)  # the job is looked for every few seconds
 
     def failed(**kwargs):
         raise ServiceUnavailable("unavailable")
 
     sdk.create_custom_job = failed
-    assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409  # outcome unknown: pending, not success
 
 
 def test_cancel(service):
@@ -543,11 +543,12 @@ def test_a_job_the_first_attempt_started_but_never_reported_is_adopted_not_dupli
     assert json.loads(objects["gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"])["run_id"] == "789"
 
 
-def test_a_finished_job_with_the_same_request_id_is_not_adopted(service):
+def test_a_finished_job_with_the_same_request_id_is_adopted_not_duplicated(service):
     client, sdk, job, objects, calls, payload = service
-    sdk.listed.append(_vertex_job("projects/123/locations/us-central1/customJobs/789", "JOB_STATE_CANCELLED"))
-    assert client.post("/api/v1/jobs/create", json=payload).json()["job_id"] == JOB
-    assert len(calls) == 1
+    finished = "projects/123/locations/us-central1/customJobs/789"
+    sdk.listed.append(_vertex_job(finished, "JOB_STATE_SUCCEEDED"))
+    assert client.post("/api/v1/jobs/create", json=payload).json()["job_id"] == finished
+    assert calls == []
 
 
 def test_the_job_carries_an_exact_key_for_its_request_id(service):
@@ -556,14 +557,13 @@ def test_the_job_carries_an_exact_key_for_its_request_id(service):
     assert calls[0]["custom_job"]["labels"]["request-key"] == api._request_key(payload["request_id"])
 
 
-def test_a_claim_whose_owner_went_silent_is_taken_over(service):
-    """A creator that died after claiming: its claim is old, so the next request takes it and makes the job."""
+def test_a_claim_however_old_never_lets_a_second_create_through(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
     claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
-    objects[claim] = f"creating {int(time.time()) - api.CLAIM_STALE_SECONDS - 1}"
-    response = client.post("/api/v1/jobs/create", json=payload)
-    assert response.status_code == 202 and response.json()["job_id"] == JOB
-    assert len(calls) == 1
+    objects[claim] = "creating 1"
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409
+    assert calls == []
 
 
 def test_a_stale_claim_finds_the_job_its_dead_owner_left_behind(service):
@@ -576,9 +576,17 @@ def test_a_stale_claim_finds_the_job_its_dead_owner_left_behind(service):
     assert calls == []
 
 
-def test_a_claim_with_no_readable_time_can_be_taken():
-    assert api._claim_is_open("creating") and api._claim_is_open("creating abc") and api._claim_is_open("failed")
-    assert not api._claim_is_open(f"creating {int(time.time())}")
+@pytest.mark.parametrize("marker", ["failed", "creating", "creating abc", "garbage", ""])
+def test_a_claim_from_an_earlier_version_is_looked_up_not_reopened(service, monkeypatch, marker):
+    client, sdk, job, objects, calls, payload = service
+    objects["gs://test/artifacts/requests/" + payload["request_id"] + "/claim"] = marker
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409
+    assert calls == []
+    left = "projects/123/locations/us-central1/customJobs/789"
+    sdk.listed.append(_vertex_job(left, "JOB_STATE_RUNNING"))
+    assert client.post("/api/v1/jobs/create", json=payload).json()["job_id"] == left
+    assert calls == []
 
 
 def test_a_create_that_timed_out_after_vertex_made_the_job_returns_that_job(service, monkeypatch):
@@ -597,24 +605,7 @@ def test_a_create_that_timed_out_after_vertex_made_the_job_returns_that_job(serv
     assert len(calls) == 1
 
 
-def test_a_create_that_failed_before_vertex_made_anything_is_tried_again(service, monkeypatch):
-    client, sdk, job, objects, calls, payload = service
-    monkeypatch.setattr(api.time, "sleep", lambda s: None)
-    attempts = []
-
-    def create(**kwargs):
-        attempts.append(kwargs)
-        if len(attempts) < 3:
-            raise ServiceUnavailable("try again")
-        return job
-
-    monkeypatch.setattr(sdk, "create_custom_job", create)
-    response = client.post("/api/v1/jobs/create", json=payload)
-    assert response.status_code == 202 and response.json()["job_id"] == JOB
-    assert len(attempts) == 3
-
-
-def test_a_create_that_never_answers_stops_after_three_tries_and_releases_the_claim(service, monkeypatch):
+def test_a_create_that_did_not_answer_is_never_sent_again(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
     monkeypatch.setattr(api.time, "sleep", lambda s: None)
     attempts = []
@@ -624,9 +615,29 @@ def test_a_create_that_never_answers_stops_after_three_tries_and_releases_the_cl
         raise DeadlineExceeded("no answer")
 
     monkeypatch.setattr(sdk, "create_custom_job", create)
+    for _ in range(3):  # an empty list does not prove the create failed, however often it is asked and whatever the claim's age
+        assert client.post("/api/v1/jobs/create", json=payload).status_code == 409
+        claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
+        assert objects[claim].startswith("creating ")
+        objects[claim] = "creating 1 " + objects[claim].split()[2]
+    assert len(attempts) == 1
+    assert attempts[0]["retry"] is None  # the client does not resend it either
+
+
+def test_a_create_that_vertex_refused_releases_the_claim_for_a_corrected_request(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    refused = []
+
+    def create(**kwargs):
+        refused.append(kwargs)
+        raise InvalidArgument("bad job")
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
     assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
-    assert len(attempts) == api.CREATE_ATTEMPTS
-    assert objects["gs://test/artifacts/requests/" + payload["request_id"] + "/claim"] == "failed"
+    assert objects["gs://test/artifacts/requests/" + payload["request_id"] + "/claim"].startswith("rejected ")
+    monkeypatch.setattr(sdk, "create_custom_job", lambda **kw: job)  # the refusal is fixed: the same request id may be sent again
+    assert client.post("/api/v1/jobs/create", json=payload).json()["job_id"] == JOB
+    assert len(refused) == 1
 
 
 def test_a_create_that_vertex_refused_is_not_tried_again(service, monkeypatch):
@@ -668,20 +679,42 @@ def test_a_second_request_gets_the_job_the_first_finishes_creating(service, monk
     assert calls == []
 
 
-def test_a_failed_first_attempt_releases_the_claim_for_the_retry(service, monkeypatch):
+def test_a_failed_config_upload_keeps_the_job_and_a_retry_publishes_for_it(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
-    claim = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
-    staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
+    claim, staging = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim", "gs://test/artifacts/requests/" + payload["request_id"] + "/config.json"
+    write = api.storage.write_text
 
-    def write(path, data):
+    def broken(path, data):
         if "/runs/" in path:
             raise ServiceUnavailable("upload failed")
         objects[path] = data
 
-    monkeypatch.setattr(api.storage, "write_text", write)
+    monkeypatch.setattr(api.storage, "write_text", broken)
     assert client.post("/api/v1/jobs/create", json=payload).status_code == 502
-    assert objects[claim] == "failed" and staging not in objects
-    assert api._claim_request(claim)
+    assert objects[claim].startswith(f"job {JOB} ") and staging not in objects
+    monkeypatch.setattr(api.storage, "write_text", write)
+    again = client.post("/api/v1/jobs/create", json=payload)
+    assert again.status_code == 202 and again.json()["job_id"] == JOB
+    assert len([c for c in calls if "custom_job" in c]) == 1  # one create; the other call is the cancellation
+    assert json.loads(objects[staging])["run_id"] == "456"
+
+
+def test_a_request_id_reused_for_a_different_request_is_refused(service):
+    client, sdk, job, objects, calls, payload = service
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 202
+    other = metabolic_payload() | {"request_id": payload["request_id"]}
+    assert client.post("/api/v1/jobs/create", json=other).status_code == 409
+    assert len(calls) == 1
+
+
+def test_two_jobs_matching_one_request_are_left_for_review(service, monkeypatch):
+    client, sdk, job, objects, calls, payload = service
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    for n in ("789", "790"):
+        sdk.listed.append(_vertex_job(f"projects/123/locations/us-central1/customJobs/{n}", "JOB_STATE_RUNNING"))
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert response.status_code == 409 and "review" in response.text
+    assert calls == []
 
 
 def test_an_unfinished_run_is_tagged_from_the_stage_when_the_config_is_missing(service):
@@ -765,3 +798,57 @@ def test_an_empty_recorded_flag_is_kept_empty(service):
     _publish_run(objects, {"s01_metabolic_therapeutic_product_brief": {"enabled": True}}, [candidate])
     got = client.get(f"/api/v1/jobs/{JOB}/results").json()["candidates"][0]
     assert got["potency_unreliable_receptors"] == []
+
+
+@pytest.mark.parametrize("pipeline", ["cosmetic", "metabolic"])
+@pytest.mark.parametrize("visible_on_lookup", [True, False], ids=["visible", "late"])
+def test_late_first_create_never_submits_a_second_job(service, monkeypatch, pipeline, visible_on_lookup):
+    """A create whose reply is lost may still land after the lookup that found nothing: the one allowed create must not be repeated."""
+    client, sdk, _, _, _, _ = service
+    monkeypatch.setenv(f"WORKER_{pipeline.upper()}_IMAGE_URI", "fixture/worker")
+    monkeypatch.setenv(f"SEED_CANDIDATES_FILE_{pipeline.upper()}", "gs://test/fixture")
+    payload = metabolic_payload() if pipeline == "metabolic" else {
+        "pipeline": "cosmetic",
+        "stages": {"s01_cosmetic_therapeutic_product_brief": {}},
+    }
+    payload["request_id"] = f"late-first-create-{pipeline}"
+    accepted = []
+    creates = []
+    in_flight = []
+
+    def create(**kwargs):
+        creates.append(kwargs)
+        number = 700 + len(creates)
+        job = SimpleNamespace(
+            name=f"{kwargs['parent']}/customJobs/{number}",
+            state=SimpleNamespace(name="JOB_STATE_PENDING"),
+        )
+        if len(creates) == 1:
+            if visible_on_lookup:
+                accepted.append(job)
+            else:
+                in_flight.append(job)
+            raise DeadlineExceeded("first create outcome is unknown")
+        accepted.append(job)
+        return job
+
+    def list_jobs(**kwargs):
+        snapshot = list(accepted)
+        if in_flight:
+            accepted.append(in_flight.pop())
+        return snapshot
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
+    monkeypatch.setattr(sdk, "list_custom_jobs", list_jobs)
+    response = client.post("/api/v1/jobs/create", json=payload)
+    assert len(creates) == 1, f"one logical request issued {len(creates)} creates"
+    for _ in range(2):  # the API may answer 409 (pending) once; the same request id asks again
+        if response.status_code != 409:
+            break
+        response = client.post("/api/v1/jobs/create", json=payload)
+
+    assert len(creates) == 1, f"one logical request issued {len(creates)} creates"
+    assert len(accepted) == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["job_id"] == accepted[0].name
+    assert accepted[0].name.endswith("/701")

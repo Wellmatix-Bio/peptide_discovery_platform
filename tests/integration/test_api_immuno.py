@@ -116,7 +116,7 @@ def test_a_request_still_being_created_is_not_started_twice(service, monkeypatch
     assert response.status_code == 409 and client.created == []
 
 
-def test_a_failed_config_upload_releases_the_claim(service, monkeypatch):
+def test_a_failed_config_upload_keeps_the_job_in_the_claim(service, monkeypatch):
     client, objects, _, _ = service
 
     def write(path, data):
@@ -126,7 +126,7 @@ def test_a_failed_config_upload_releases_the_claim(service, monkeypatch):
 
     monkeypatch.setattr(api.storage, "write_text", write)
     assert client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]}).status_code == 502
-    assert objects[CLAIM] == "failed" and STAGING not in objects
+    assert objects[CLAIM].startswith(f"job {JOB} ") and STAGING not in objects
 
 
 def test_a_retry_is_answered_before_any_setting_or_bucket_check(service, monkeypatch):

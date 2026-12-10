@@ -227,7 +227,7 @@ since reusing one shares the request-path config with earlier jobs.
 A 202 means submission and config publication succeeded, not that the pipeline
 finished. The response has no separate `run_id` field.
 
-A repeated `request_id` (a retry, or two calls at once) returns the first job instead of starting another; the existing job is looked up before the request is validated. Of two simultaneous first calls, one creates the job and the other waits up to 60 seconds for it and returns the same job, or gets `409` if it is still being created after that. The same applies to `POST /api/v1/jobs/immunomodulation/create`.
+A repeated `request_id` (a retry, or two calls at once) returns the first job instead of starting another; the existing job is looked up before the request is validated. Vertex is asked to create the job once per `request_id`: of two simultaneous first calls, one sends the create and the other waits up to 60 seconds for the job and returns it. If the create gets no answer, the call looks the job up (finished jobs included) for up to 60 seconds and, if it never appears, answers `409` without sending a second create, however long it has been; send the same `request_id` again to look again. Only a create Vertex refused (`502`) lets the same `request_id` be sent as a new create. A `request_id` reused for a different request, or matching more than one Vertex job, also answers `409` and needs a person to review it. The same applies to `POST /api/v1/jobs/immunomodulation/create`.
 
 ## Check job status
 
@@ -498,7 +498,7 @@ Errors use `{"detail": "message"}` or FastAPI's validation-error list under
 | HTTP status | Create | Status check |
 |---|---|---|
 | `404` | Not applicable | Job not found |
-| `409` | The job for this `request_id` is still being created by another call; retry shortly | Not applicable |
+| `409` | The job for this `request_id` may still be being created (no answer from Vertex yet): send the same request again, not a new one. Also a `request_id` reused for a different request, or one that matches several jobs | Not applicable |
 | `422` | Invalid request, stage parameters, brief, or unsupported hemolysis version | Invalid job resource name |
 | `502` | Google API or config-publication failure or missing credentials | Google API failure |
 | `503` | Missing server settings or configured paths not using GCS | Missing server settings |

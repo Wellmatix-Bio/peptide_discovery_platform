@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Union
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
-from google.api_core.exceptions import GoogleAPICallError, NotFound
+from google.api_core.exceptions import (
+    DeadlineExceeded,
+    GatewayTimeout,
+    GoogleAPICallError,
+    InternalServerError,
+    NotFound,
+    ServiceUnavailable,
+)
 from google.auth.exceptions import GoogleAuthError
 from pydantic import (
     BaseModel,
@@ -69,24 +76,24 @@ from food.shared.dossier import (
     parse_log,
     ranking_summary,
 )
+from food.d_production.schema import ProductionRequest, ProductionResult
 from food.shared.derived import restore_derived
 from food.shared.dossier_pdf import dossier_pdf
 from food.e_validation.stage import (
     ConcurrentUpdate,
-    InvalidApproval,
+    InvalidMeasurement,
+    MeasurementSummary,
     UnknownPeptide,
-    add_assay_result,
-    add_validation_approval,
-    assay_results,
-    validation_approvals,
+    add_experiment,
+    assay_entries,
+    summarize,
 )
-from food.shared.entities import (
-    AssayResult,
-    AssayResultInput,
+from food.f_formulation.schema import FormulationRequest, FormulationResult
+from food.shared.module_entities import (
+    AssayDataEntry,
+    Experiment,
     Protein,
     ProteinQCIssue,
-    ValidationApproval,
-    ValidationApprovalInput,
 )
 from food.shared.protein_facts import (
     load_protein_clusters,
@@ -940,23 +947,46 @@ def cancel_immunomodulation_job(job_id: str):
 class FoodProteinEdit(BaseModel):
     """Fields to set on one protein of the run before it starts. In upload mode it names the record by its 1-based position in the FASTA and may set any field below;
     in library mode it names the library protein by id and may set only supplier, lot_id, price_per_g and available_mass_mg (the rest is the library's record).
-    A field set here wins over the header and the library; a field left out is not changed."""
+    A field set here wins over the header and the library; a field left out is not changed.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    record: int | None = Field(default=None, ge=1, description="Upload mode: the position of the record in the FASTA, counting from 1.")
-    library_id: str | None = Field(default=None, min_length=1, description="Library mode: the id of the library protein.")
+    record: int | None = Field(
+        default=None,
+        ge=1,
+        description="Upload mode: the position of the record in the FASTA, counting from 1.",
+    )
+    library_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Library mode: the id of the library protein.",
+    )
     accession: str | None = Field(default=None, min_length=1)
     name: str | None = Field(default=None, min_length=1)
-    kind: str | None = Field(default=None, min_length=1, description="For example chain or propeptide.")
+    kind: str | None = Field(
+        default=None, min_length=1, description="For example chain or propeptide."
+    )
     food_source: str | None = Field(default=None, min_length=1)
-    precursor_start: int | None = Field(default=None, ge=1, description="Residue 1 of the sequence in the UniProt entry.")
+    precursor_start: int | None = Field(
+        default=None,
+        ge=1,
+        description="Residue 1 of the sequence in the UniProt entry.",
+    )
     precursor_end: int | None = Field(default=None, ge=1)
-    n_terminus: str | None = Field(default=None, min_length=1, description="FREE, or a code such as SIGNAL_CLEAVED.")
+    n_terminus: str | None = Field(
+        default=None,
+        min_length=1,
+        description="FREE, or a code such as SIGNAL_CLEAVED.",
+    )
     c_terminus: str | None = Field(default=None, min_length=1)
     supplier: str | None = Field(default=None, min_length=1)
     lot_id: str | None = Field(default=None, min_length=1)
-    price_per_g: Any = Field(default=None, description="Not typed yet: stored as given.")
-    available_mass_mg: Any = Field(default=None, description="Not typed yet: stored as given.")
+    price_per_g: Any = Field(
+        default=None, description="Not typed yet: stored as given."
+    )
+    available_mass_mg: Any = Field(
+        default=None, description="Not typed yet: stored as given."
+    )
 
 
 class FoodCreateRequest(BaseModel):
@@ -1012,9 +1042,7 @@ class FoodRejection(BaseModel):
 
 
 class FoodCreateResponse(CreateJobResponse):
-    accepted: int = Field(
-        description="Proteins that enter the run."
-    )
+    accepted: int = Field(description="Proteins that enter the run.")
     rejected: list[FoodRejection] = Field(
         default_factory=list,
         description="Upload records that did not become a protein: an error drops a record (no sequence, a non-standard residue, a header range that does not fit), a warning names a duplicate sequence that was left out. `id` is `record N`, the record's position in the FASTA.",
@@ -1444,11 +1472,17 @@ def _protein_edits(request: FoodCreateRequest) -> dict:
     for edit in request.protein_edits or []:
         key = edit.library_id if library_mode else edit.record
         if key is None:
-            raise HTTPException(422, "A protein edit needs `library_id` in library mode and `record` in upload mode")
+            raise HTTPException(
+                422,
+                "A protein edit needs `library_id` in library mode and `record` in upload mode",
+            )
         fields = edit.model_dump(exclude_none=True, exclude={"record", "library_id"})
         fixed = sorted(set(fields) - set(LIBRARY_EDITABLE)) if library_mode else []
         if fixed:
-            raise HTTPException(422, f"A library protein keeps the library's own {', '.join(fixed)}; only {', '.join(LIBRARY_EDITABLE)} can be set")
+            raise HTTPException(
+                422,
+                f"A library protein keeps the library's own {', '.join(fixed)}; only {', '.join(LIBRARY_EDITABLE)} can be set",
+            )
         if key in out:
             raise HTTPException(422, f"More than one edit for {key}")
         out[key] = fields
@@ -1465,21 +1499,47 @@ def _prepare_food_input(request: FoodCreateRequest) -> FoodInput:
             chosen = library.resolve(request.library_proteins)
             proteins = ingest_library(chosen, edits=edits)
         except UnknownLibraryProteins as exc:
-            raise HTTPException(422, {"message": str(exc), "missing": exc.missing}) from exc
+            raise HTTPException(
+                422, {"message": str(exc), "missing": exc.missing}
+            ) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return FoodInput(library.fasta_text(chosen), proteins, [], len(proteins), [], "library")
+        return FoodInput(
+            library.fasta_text(chosen), proteins, [], len(proteins), [], "library"
+        )
     try:
-        proteins, issues = ingest_upload(request.fasta, library, food_source=request.food_source, allergen_source=request.allergen_source, edits=edits)
+        proteins, issues = ingest_upload(
+            request.fasta,
+            library,
+            food_source=request.food_source,
+            allergen_source=request.allergen_source,
+            edits=edits,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    rejected = [FoodRejection(id=i.protein_id or f"record {i.record}", severity=i.severity, code=i.code, message=i.message) for i in issues]
+    rejected = [
+        FoodRejection(
+            id=i.protein_id or f"record {i.record}",
+            severity=i.severity,
+            code=i.code,
+            message=i.message,
+        )
+        for i in issues
+    ]
     if not proteins:
-        raise HTTPException(422, {"message": "No usable protein records in the FASTA", "rejected": [r.model_dump() for r in rejected]})
+        raise HTTPException(
+            422,
+            {
+                "message": "No usable protein records in the FASTA",
+                "rejected": [r.model_dump() for r in rejected],
+            },
+        )
     return FoodInput(request.fasta, proteins, issues, len(proteins), rejected, "upload")
 
 
-def _store_food_input(run_dir: str, fi: FoodInput, request: FoodCreateRequest) -> FoodRunConfig:
+def _store_food_input(
+    run_dir: str, fi: FoodInput, request: FoodCreateRequest
+) -> FoodRunConfig:
     """Write the upload as submitted, the proteins made from it and its QC issues into the run folder; return the run config that points at them."""
     storage.write_text(storage.join(run_dir, "proteins.fasta"), fi.fasta)
     write_proteins(run_dir, fi.proteins)
@@ -1495,7 +1555,9 @@ def _store_food_input(run_dir: str, fi: FoodInput, request: FoodCreateRequest) -
     )
 
 
-def _food_response(request: FoodCreateRequest, fi: FoodInput, job_id: str, result_path: str) -> FoodCreateResponse:
+def _food_response(
+    request: FoodCreateRequest, fi: FoodInput, job_id: str, result_path: str
+) -> FoodCreateResponse:
     return FoodCreateResponse(
         request_id=request.request_id,
         job_id=job_id,
@@ -1546,22 +1608,78 @@ def _create_local_food_job(
     return _food_response(request, fi, LOCAL_JOB_PREFIX + run_id, run_dir)
 
 
-FOOD_CLAIM_WAIT_SECONDS = (
-    60  # how long a second request waits for the first one to finish creating its job
-)
+CLAIM_WAIT_SECONDS = 60  # how long a second request waits for the first one to finish creating its job
+CLAIM_STALE_SECONDS = 300  # a claim older than this has lost its owner (a creation takes seconds), so another request may take it
+CREATE_ATTEMPTS = 3  # tries at create_custom_job when Vertex may have made the job without answering
+CREATE_RETRY_WAIT_SECONDS = 3  # lets Vertex's job list catch up before it is searched again
+#: Errors after which the job may or may not exist; any other error means Vertex refused it.
+_CREATE_UNSURE = (DeadlineExceeded, ServiceUnavailable, InternalServerError, GatewayTimeout)
 
 
-def _claim_food_request(path: str) -> bool:
-    """True when this call now owns creating the request's job, False when another call already does. A claim marked "failed" can be taken again."""
+def _claim_is_open(text: str) -> bool:
+    """A claim can be taken when its owner gave up (`failed`) or has been silent too long to still be working (`creating <unix seconds>`)."""
+    if text == "failed":
+        return True
+    try:
+        return time.time() - int(text.split()[1]) > CLAIM_STALE_SECONDS
+    except (IndexError, ValueError):
+        return True  # no readable time: nothing says the owner is alive
+
+
+def _claim_request(path: str) -> bool:
+    """True when this call now owns creating the request's job, False when another call already does."""
     try:
         text, version = storage.read_text_versioned(path)
     except FileNotFoundError:
         text, version = None, None
-    if version is not None and text != "failed":
+    if version is not None and not _claim_is_open(text):
         return False
-    return storage.write_text_if_version(
-        path, "creating", version
-    )  # atomic on GCS: of two simultaneous claims one gets False
+    return storage.write_text_if_version(path, f"creating {int(time.time())}", version)  # atomic on GCS: of two simultaneous claims one gets False
+
+
+def _claim_or_first_job(path: str, request_id: str, first_job):
+    """None when this call now owns creating the request's job. Otherwise the job the first call started, waited for if it is still being created; 409 when it takes too long."""
+    deadline = time.monotonic() + CLAIM_WAIT_SECONDS
+    while not _claim_request(path):
+        if (existing := first_job()) is not None:
+            return existing
+        if time.monotonic() > deadline:
+            raise HTTPException(409, f"The job for request {request_id} is still being created; send the request again in a moment")
+        time.sleep(1)
+    return None
+
+
+def _request_key(request_id: str) -> str:
+    """The job label that identifies a request_id exactly; the `request-id` label is lower-cased, cleaned and cut to 63 characters, so two ids can share it."""
+    return hashlib.sha256(request_id.encode()).hexdigest()[:40]
+
+
+def _live_vertex_job(client, parent: str, pipeline: str, request_id: str):
+    """The job already started for this request_id and pipeline, or None. A reply lost on its way back leaves a job the API never heard about; a finished one is not this request's job any more."""
+    labels = f'labels.request-key="{_request_key(request_id)}" AND labels.pipeline="{pipeline}"'
+    for job in client.list_custom_jobs(request={"parent": parent, "filter": labels}):
+        if job.state.name not in TERMINAL_VERTEX_STATES:
+            return job
+    return None
+
+
+def _create_or_find_vertex_job(client, parent: str, pipeline: str, request_id: str, custom_job: dict):
+    """Create the job, or find the one an earlier try already made. Searched before every try and once after the last, because a timeout does not say whether Vertex made the job."""
+    last = None
+    for attempt in range(CREATE_ATTEMPTS):
+        if attempt:
+            time.sleep(CREATE_RETRY_WAIT_SECONDS)
+        if (job := _live_vertex_job(client, parent, pipeline, request_id)) is not None:
+            return job
+        try:
+            return client.create_custom_job(parent=parent, custom_job=custom_job)
+        except _CREATE_UNSURE as exc:
+            logging.warning("create_custom_job for %s did not answer (try %d of %d): %s", request_id, attempt + 1, CREATE_ATTEMPTS, exc)
+            last = exc
+    time.sleep(CREATE_RETRY_WAIT_SECONDS)
+    if (job := _live_vertex_job(client, parent, pipeline, request_id)) is not None:
+        return job
+    raise last
 
 
 def _create_vertex_food_job(
@@ -1570,35 +1688,11 @@ def _create_vertex_food_job(
     """Submit the food worker as a Vertex AI Custom Job. The input and the run config go to the run folder; the worker waits for its staging config."""
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
     artifacts = required("VERTEX_ARTIFACTS_DIR")
-    models = required("VERTEX_MODEL_STORE")
-    image = required("WORKER_FOOD_IMAGE_URI")
-    service_account = required("WORKER_SERVICE_ACCOUNT")
-    machine_type = required("MACHINE_TYPE")
-    accelerator_type = required("ACCELERATOR_TYPE")
-    accelerator_count = int(required("ACCELERATOR_COUNT"))
-    if not all(storage.is_gcs_path(p) for p in (artifacts, models)):
-        raise HTTPException(503, "Artifacts and model store must use gs:// paths")
-    # The worker runs with DEV_MODE=false, so it downloads every model from this bucket: refuse now, not minutes into a GPU job.
-    if "TODO-bucket" in models:
-        raise HTTPException(
-            503,
-            "VERTEX_MODEL_STORE is still the placeholder; set it to the bucket that holds the model weights",
-        )
-    missing = [
-        f
-        for f in FOOD_REQUIRED_WEIGHT_FILES
-        if not storage.exists(storage.join(models, f))
-    ]
-    if missing:
-        raise HTTPException(
-            503, f"Model weights missing from {models}: {', '.join(missing)}"
-        )
-
     # Its own staging folder, so a request_id shared with another pipeline cannot return that pipeline's job.
     staging_config_path = storage.join(
         artifacts, "requests", "food", request.request_id, "config.json"
     )
-
+    claim_path = storage.join(artifacts, "requests", "food", request.request_id, "claim")  # apart from the config: the worker waits for the config to not exist yet, and cannot read a marker
     # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
     def first_job() -> FoodCreateResponse | None:
         if not storage.exists(staging_config_path):
@@ -1618,18 +1712,30 @@ def _create_vertex_food_job(
     if (existing := first_job()) is not None:
         return existing
 
-    # The request's folder is claimed by writing a marker into the staging config before the job is created; the real config replaces it once the job exists.
-    # A request that loses the claim waits for the first one's job and returns it.
-    deadline = time.monotonic() + FOOD_CLAIM_WAIT_SECONDS
-    while not _claim_food_request(staging_config_path):
-        if (existing := first_job()) is not None:
-            return existing
-        if time.monotonic() > deadline:
-            raise HTTPException(
-                409,
-                f"The job for request {request.request_id} is still being created; send the request again in a moment",
-            )
-        time.sleep(1)
+    models = required("VERTEX_MODEL_STORE")
+    image = required("WORKER_FOOD_IMAGE_URI")
+    service_account = required("WORKER_SERVICE_ACCOUNT")
+    machine_type = required("MACHINE_TYPE")
+    accelerator_type = required("ACCELERATOR_TYPE")
+    accelerator_count = int(required("ACCELERATOR_COUNT"))
+
+    if not all(storage.is_gcs_path(p) for p in (artifacts, models)):
+        raise HTTPException(503, "Artifacts and model store must use gs:// paths")
+    # The worker runs with DEV_MODE=false, so it downloads every model from this bucket: refuse now, not minutes into a GPU job.
+
+    missing = [
+        f
+        for f in FOOD_REQUIRED_WEIGHT_FILES
+        if not storage.exists(storage.join(models, f))
+    ]
+    if missing:
+        raise HTTPException(
+            503, f"Model weights missing from {models}: {', '.join(missing)}"
+        )
+
+    # The request is claimed before the job is created; a request that loses the claim waits for the first one's job and returns it.
+    if (existing := _claim_or_first_job(claim_path, request.request_id, first_job)) is not None:
+        return existing
     started = False
 
     custom_job = {
@@ -1638,6 +1744,7 @@ def _create_vertex_food_job(
             "service": "battery-ai",
             "pipeline": "food",
             "request-id": _label_value(request.request_id),
+            "request-key": _request_key(request.request_id),
         },
         "job_spec": {
             "service_account": service_account,
@@ -1669,7 +1776,7 @@ def _create_vertex_food_job(
     }
     try:
         client = job_client()
-        job = client.create_custom_job(parent=parent, custom_job=custom_job)
+        job = _create_or_find_vertex_job(client, parent, "food", request.request_id, custom_job)
         job_id = job.name.rsplit("/", 1)[-1]
         result_path = storage.join(artifacts, "runs", job_id)
         try:
@@ -1702,11 +1809,9 @@ def _create_vertex_food_job(
     finally:
         if not started:
             try:
-                storage.write_text(
-                    staging_config_path, "failed"
-                )  # nothing was started: let the retry through
+                storage.write_text(claim_path, "failed")  # nothing was started: let the retry through
             except Exception:
-                logging.exception("Could not release the claim %s", staging_config_path)
+                logging.exception("Could not release the claim %s", claim_path)
     return _food_response(request, fi, job.name, result_path)
 
 
@@ -1801,7 +1906,7 @@ class FoodRankedPeptide(BaseModel):
     )
     scores: dict = Field(
         default_factory=dict,
-        description="Objectives the ranking compared: safety (the safety models other than IgE binding), developability, digestion_plausibility, uncut_bond_fraction, evidence, coverage. uncut_bond_fraction does not measure survival in the gut.",
+        description="Objectives the ranking compared: safety (the safety models other than IgE binding), developability, digestion_plausibility, uncut_bond_fraction, coverage. uncut_bond_fraction does not measure survival in the gut.",
     )
     models: dict = Field(
         default_factory=dict,
@@ -1815,9 +1920,9 @@ class FoodRankedPeptide(BaseModel):
         default_factory=dict,
         description="Cut sites per protease from the Expasy rules: counts, the predicted positions per protease, the uncut-bond fraction and a statement of what it does not measure.",
     )
-    evidence: dict = Field(
-        default_factory=dict,
-        description="Evidence for the candidate: evidence_type (EXACT_SEQUENCE, CONTAINS_REFERENCE, CONTAINED_IN_REFERENCE, SEQUENCE_SIMILARITY or NO_EVIDENCE), the evidence peptide and its source, and whether the GLP-1 gate passed; for a designed peptide the template's evidence under template_* keys, never transferred to the candidate.",
+    glp1_gate_passed: bool | None = Field(
+        default=None,
+        description="Whether the GLP-1 gate passed: the GLP-1 activity model calls the peptide active, in its scope. The model is a prediction and is not validated.",
     )
     predictions_not_run: list[str] = Field(default_factory=list)
     glp1_classifier_status: str | None = None
@@ -1841,10 +1946,6 @@ class FoodJobResultsResponse(BaseModel):
     shortlist: list[FoodRankedPeptide] = Field(
         default_factory=list,
         description="The ranked peptides on the biology shortlist, in shortlist order.",
-    )
-    controls: list[dict] = Field(
-        default_factory=list,
-        description="Reference positive and negative controls proposed by rule; the biology lead finalizes them.",
     )
     gate: dict = Field(
         default_factory=dict,
@@ -1882,38 +1983,10 @@ _FOOD_SCORE_KEYS = (
     "developability",
     "digestion_plausibility",
     "uncut_bond_fraction",
-    "evidence",
     "coverage",
     "pareto_front",
     "cluster",
 )
-_FOOD_EVIDENCE_KEYS = (
-    "evidence_type",
-    "glp1_gate_passed",
-    "evidence_applies_to",
-    "evidence_direction",
-    "evidence_peptide",
-    "evidence_similarity",
-    "evidence_study",
-    "evidence_assay",
-    "evidence_food_derivation",
-    "evidence_tier",
-    "nearest_positive",
-    "nearest_positive_sim",
-    "nearest_negative",
-    "nearest_negative_sim",
-    "prior_art_alert",
-    "template_evidence_applies_to",
-    "template_evidence_type",
-    "template_evidence_direction",
-    "template_evidence_peptide",
-    "template_evidence_similarity",
-    "template_evidence_study",
-    "template_evidence_assay",
-    "template_evidence_food_derivation",
-    "template_evidence_tier",
-)
-
 
 def _food_peptide(
     candidate: dict,
@@ -1957,11 +2030,7 @@ def _food_peptide(
             if k.startswith("applicability_")
         },
         cleavage=cleavage,
-        evidence={
-            k: ranking.get(k, screening.get(k))
-            for k in _FOOD_EVIDENCE_KEYS
-            if ranking.get(k, screening.get(k)) is not None
-        },
+        glp1_gate_passed=ranking.get("glp1_gate_passed"),
         predictions_not_run=[
             n for n in (ranking.get("predictions_not_run") or "").split(";") if n
         ],
@@ -1996,7 +2065,7 @@ def _read_json_if_present(path: str, default):
     "/api/v1/jobs/food/{job_id:path}/results", response_model=FoodJobResultsResponse
 )
 def get_food_job_results(job_id: str):
-    """The ranked peptides of a finished food run with their traceability, applicability and limitations, the shortlist and the controls. Empty until the job has succeeded."""
+    """The ranked peptides of a finished food run with their traceability, applicability and limitations, and the shortlist. Empty until the job has succeeded."""
     name = job_name(job_id)
     run_id = _run_id_from_job_id(name)
     artifacts = (
@@ -2032,8 +2101,7 @@ def get_food_job_results(job_id: str):
         key=lambda p: p.shortlist_position,
     )
     response.review_gate = gate_summary([p.id for p in response.shortlist], current)
-    response.controls, response.gate, response.facts = (
-        report.get("controls", []),
+    response.gate, response.facts = (
         report.get("gate", {}),
         report.get("facts", {}),
     )
@@ -2091,389 +2159,52 @@ def _food_run_proteins(job_id: str) -> list:
     return [working_protein(p) for p in _food_run_protein_records(job_id)]
 
 
-class FoodQuantity(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    value: float = Field(ge=0)
-    basis: Literal["ASSUMED", "MEASURED"] = Field(
-        description="Whether the number is an assumption or an experimental measurement."
-    )
-
-
-class FoodProductionInputs(BaseModel):
-    """Optional production figures. Whatever is left out makes the figures that need it null (unknown)."""
-
-    model_config = ConfigDict(extra="forbid")
-    release_efficiency: FoodQuantity | None = Field(
-        default=None,
-        description="Fraction (0 to 1) of the theoretical yield that is released.",
-    )
-    purification_recovery: FoodQuantity | None = Field(
-        default=None,
-        description="Fraction (0 to 1) of the released peptide that survives purification.",
-    )
-    purity: FoodQuantity | None = Field(
-        default=None,
-        description="Mass fraction (above 0, up to 1) of peptide in the purified ingredient.",
-    )
-    protein_price_per_g: FoodQuantity | None = None
-    enzyme_price_per_g: FoodQuantity | None = None
-    enzyme_to_substrate_ratio: FoodQuantity | None = Field(
-        default=None, description="g of enzyme per g of protein."
-    )
-    processing_cost: FoodQuantity | None = Field(
-        default=None, description="Per batch (the available protein mass)."
-    )
-    purification_cost: FoodQuantity | None = Field(
-        default=None, description="Per batch."
-    )
-    drying_cost: FoodQuantity | None = Field(default=None, description="Per batch.")
-
-
-class _DigestionOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    proteases: list[Literal["pepsin", "trypsin", "chymotrypsin"]] | None = Field(
-        default=None,
-        min_length=1,
-        description="Digestion settings, as for the digestion route; Module D's default pathways when omitted. Not together with pathways.",
-    )
-    pathways: list[str] | None = Field(
-        default=None,
-        min_length=1,
-        description="Pathway ids; Module D also offers thermolysin_only, which the digestion module does not have.",
-    )
-    max_missed_cleavages: int | None = Field(default=None, ge=0, le=4)
-
-    @model_validator(mode="after")
-    def _one_choice(self):
-        if self.pathways is not None and self.proteases is not None:
-            raise ValueError("send either pathways or proteases, not both")
-        return self
-
-
-class FoodIngredientRequest(_DigestionOptions):
-    protein_id: str = Field(
-        min_length=1,
-        description="The protein of the run to make the peptide from: one of the peptide's parents (GET /api/v1/jobs/food/{job_id}/proteins).",
-    )
-    available_mass_mg: float | None = Field(
-        default=None,
-        ge=0,
-        description="Mass of that protein available, in mg. Optional: without it the maximum yield is null and only the yield fraction is given.",
-    )
-    production: FoodProductionInputs | None = Field(
-        default=None,
-        description="Release efficiency, recovery, purity and prices for the mass balance, cost and ingredient type comparison.",
-    )
-
-
-class FoodIngredientAssessment(BaseModel):
-    status: Literal["ASSUMPTION"] = Field(
-        default="ASSUMPTION",
-        description="Theoretical figures: a prediction until a pilot batch verifies them, never a measurement.",
-    )
-    peptide_id: str
-    sequence: str
-    protein_id: str
-    available_mass_mg: float | None
-    max_yield_mg: float | None = Field(
-        description="Of the selected pathway (the one with the highest yield): copies it releases intact x peptide mass / protein mass x available mass; 0 when no pathway releases the peptide intact; null without an available mass."
-    )
-    yield_fraction: float = Field(
-        description="The share of the protein mass that can become the peptide, for the selected pathway and counting only the copies it releases intact."
-    )
-    pathway_yields: list[dict] = Field(
-        description="The yield of each pathway on its own, in the order of the settings: pathway, intact_copies (places where that pathway alone releases the peptide intact), max_yield and yield_fraction."
-    )
-    mass_balance: dict = Field(
-        description="Released, recovered and final ingredient mass (mg) from the selected pathway's theoretical yield and the production inputs; each figure is {value, basis}, value null when unknown. basis: THEORETICAL, ASSUMED, MEASURED or MEASURED_INPUTS (measured inputs on the theoretical yield)."
-    )
-    cost: dict = Field(
-        description="Cost of protein, enzyme, processing, purification and drying, the total, and the cost per g of purified ingredient and per g of recovered peptide; each {value, basis}, null while an input is missing."
-    )
-    ingredient_types: list[dict] = Field(
-        description="Intact protein and purified peptide side by side (not ranked): production route, peptide fraction, yield fraction, cost per g of ingredient and of peptide, and the run's assay results for that material."
-    )
-    production_route: dict = Field(
-        description="The best release route of the settings: the first intact place of the selected pathway, or when no pathway releases it intact the best verdict (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict)."
-    )
-    release_verdict: str = Field(
-        description="intact, needs_missed_cleavages, destroyed_in_later_stage or not_released."
-    )
-    internal_cleavage_sites: list[dict] = Field(
-        description="Every cut inside the peptide by the end of the route: position in the peptide, residue and the enzymes."
-    )
-    length: int
-    monoisotopic_mass: float
-    net_charge_ph7_4: float
-    gravy: float = Field(
-        description="Kyte-Doolittle hydrophobicity: the mean over the residues."
-    )
-    aromatic_fraction: float
-    cysteine_count: int
-    mz_plus1: float
-    mz_plus2: float
-
-
 @app.post(
-    "/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/ingredient-assessment",
-    response_model=FoodIngredientAssessment,
+    "/api/v1/jobs/food/{job_id:path}/production-assessment",
+    response_model=ProductionResult,
 )
-def post_food_ingredient_assessment(
-    job_id: str, peptide_id: str, request: FoodIngredientRequest
-):
-    """Module D for one ranked peptide of a finished run, made from one protein of the run: the theoretical yield, the best enzymatic production route and the molecular properties. Every yield figure
-    is an assumption until a pilot verifies it. A designed peptide has no enzymatic route (it is in no food protein as written): 422. 404 for an unknown run or peptide; 422 when the protein is not
-    one of the run's or does not contain the peptide, or for settings the digestion engine refuses.
-    """
-    from dataclasses import asdict
-
-    from food.d_production.ingredient import (
-        ProductionInputs,
-        Quantity,
-        ingredient_types,
-        mass_balance,
-        production_cost,
-    )
+def post_food_production_assessment(job_id: str, request: ProductionRequest):
+    """Module D for one ranked peptide of a finished run, made from one protein of the run by one digestion pathway: the theoretical yield, the actual yield after the release efficiency, purification recovery and purity measured for the lot, and the cost. The measurements are the lot's real ones (no test data, no failed QC, none made for a product form) from the run's assay data; `experiment_id` keeps only those taken under the conditions of that experiment, and when the lot has several sets of conditions and no experiment is given the figure is null with a note. A figure is null when an input it needs is missing. 404 for an unknown run or peptide; 422 for a designed peptide, a protein that is not one of the run's or does not contain the peptide, an unknown pathway or an experiment without measurements for the lot."""
     from food.d_production.stage import (
-        PRODUCTION_SETTINGS,
-        assess_ingredient,
+        UnknownCandidate,
+        produce,
     )  # imported here: it needs Biopython, and the API starts without it
 
     _, run_dir = _finished_food_run(job_id)
-    candidate = next(
-        (c for c in _food_ranked_candidates(run_dir) if c["id"] == peptide_id), None
-    )
-    if candidate is None:
-        raise HTTPException(
-            404, f"{peptide_id} is not among the ranked peptides of this run"
-        )
-    if candidate["origin_type"] == "SYNTHETIC_DESIGN":
-        raise HTTPException(
-            422,
-            "A designed peptide is not made by digesting a food protein, so it has no enzymatic production route to assess",
-        )
-    protein = next(
-        (s for s in _food_run_proteins(job_id) if s.substrate_id == request.protein_id),
-        None,
-    )
-    if protein is None:
-        raise HTTPException(422, f"{request.protein_id} is not a protein of this run")
     try:
-        settings = with_options(
-            PRODUCTION_SETTINGS,
-            request.proteases,
-            request.pathways,
-            request.max_missed_cleavages,
-        )
-        a = assess_ingredient(
-            candidate["sequence"], protein.sequence, request.available_mass_mg, settings
-        )
-        given = (
-            request.production.model_dump(exclude_none=True)
-            if request.production
-            else {}
-        )
-        inputs = ProductionInputs(**{k: Quantity(**v) for k, v in given.items()})
-    except ValueError as exc:
+        return produce(run_dir, request)
+    except UnknownCandidate as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:  # ProductionError, or a pathway or a limit the digestion settings refuse
         raise HTTPException(422, str(exc)) from exc
-    balance = mass_balance(a, inputs)
-    cost = production_cost(a, inputs, balance)
-    types = ingredient_types(
-        a,
-        protein.sequence,
-        candidate["sequence"],
-        peptide_id,
-        inputs,
-        balance,
-        cost,
-        assay_results(run_dir, peptide_id),
-    )
-    return FoodIngredientAssessment(
-        mass_balance=asdict(balance),
-        cost=asdict(cost),
-        ingredient_types=[asdict(t) for t in types],
-        peptide_id=peptide_id,
-        sequence=candidate["sequence"],
-        protein_id=protein.substrate_id,
-        available_mass_mg=a.available_mass,
-        max_yield_mg=a.max_yield,
-        yield_fraction=a.yield_fraction,
-        pathway_yields=[asdict(y) for y in a.pathway_yields],
-        production_route=asdict(a.production_route),
-        release_verdict=a.release_verdict,
-        internal_cleavage_sites=[asdict(c) for c in a.internal_cleavage_sites],
-        length=a.length,
-        monoisotopic_mass=a.monoisotopic_mass,
-        net_charge_ph7_4=a.net_charge_ph7_4,
-        gravy=a.gravy,
-        aromatic_fraction=a.aromatic_fraction,
-        cysteine_count=a.cysteine_count,
-        mz_plus1=a.mz_plus1,
-        mz_plus2=a.mz_plus2,
-    )
-
-
-class _FormulationInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class FormulationTablet(_FormulationInput):
-    total_mass_mg: float | None = None
-    max_loading_pct: float | None = None
-
-
-class FormulationCapsule(_FormulationInput):
-    capsule_volume_ml: float | None = None
-    bulk_density_mg_ml: float | None = None
-    loading_pct: float | None = None
-
-
-class FormulationPowder(_FormulationInput):
-    filler_mg: float | None = None
-    flavoring_mg: float | None = None
-    sweetener_mg: float | None = None
-    reconstitution_volume_ml: float | None = None
-
-
-class FormulationBeverage(_FormulationInput):
-    volume_ml: float | None = None
-
-
-class FormulationParameters(_FormulationInput):
-    ph: float | None = Field(
-        default=None,
-        description="pH of the formulation: used for the charge state and the solubility check.",
-    )
-    temperature_c: float | None = None
-    tablet: FormulationTablet | None = None
-    capsule: FormulationCapsule | None = None
-    powder: FormulationPowder | None = None
-    beverage: FormulationBeverage | None = None
-
-
-class FormulationMeasurement(_FormulationInput):
-    solubility_mg_per_ml: float | None = Field(
-        default=None,
-        description="A measured solubility; it is used only at exactly the formulation's pH and temperature.",
-    )
-    ph: float | None = None
-    temperature_c: float | None = None
-
-
-class FormulationExperimentalAssessment(_FormulationInput):
-    attribute: Literal[
-        "thermal_stability",
-        "excipient_compatibility",
-        "shelf_life",
-        "moisture_stability",
-        "ph_stability",
-        "processing_compatibility",
-    ]
-    outcome: str = Field(
-        min_length=1,
-        description="The result in the user's own words; shown in the comparison matrix as entered.",
-    )
-    qc: Literal["Pending", "Pass", "Fail"]
-    is_test_data: bool = Field(
-        description="No default, as in Module E: test data is never used."
-    )
-    format: Literal["Tablet", "Capsule", "Powder", "Drink"] | None = Field(
-        default=None,
-        description="The format it was tested in; absent: it counts for all four.",
-    )
-
-
-class FoodFormulationRequest(_FormulationInput):
-    material_type: Literal["purified_peptide"] | None = None
-    dose_mg: float | None = Field(
-        default=None,
-        description="The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).",
-    )
-    n_terminus: Literal["FREE", "ACETYLATED", "FORMYLATED", "PYROGLUTAMATE"] | None = (
-        Field(default=None, description="Free when omitted; the assessment says so.")
-    )
-    c_terminus: Literal["FREE", "AMIDATED", "METHYL_ESTER"] | None = None
-    purity: float | None = Field(
-        default=None,
-        description="A purified peptide's purity: the fraction (above 0, up to 1) of the ingredient that is the target peptide. The target peptide dose is the ingredient dose x purity.",
-    )
-    composition: str | None = None
-    formulation_parameters: FormulationParameters = Field(
-        default_factory=FormulationParameters
-    )
-    experimental_measurements: FormulationMeasurement | None = None
-    experimental_assessments: list[FormulationExperimentalAssessment] = Field(
-        default_factory=list,
-        description="Experimental results for the comparison matrix's stability, compatibility and processing rows. Only real data with QC Pass is used; the last one per attribute and format stands.",
-    )
-
-
-class FoodFormulationAssessment(BaseModel):
-    peptide_id: str
-    assessment: dict = Field(
-        description="One entry per calculation (loading, peptide_delivery, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`), INVALID_INPUT (with `error`), and the `status` map of all of them; peptide_delivery is the target peptide delivered per serving (the dose x the purity)."
-    )
 
 
 @app.post(
-    "/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/formulation-assessment",
-    response_model=FoodFormulationAssessment,
+    "/api/v1/jobs/food/{job_id:path}/formulation-assessment",
+    response_model=FormulationResult,
 )
-def post_food_formulation_assessment(
-    job_id: str, peptide_id: str, request: FoodFormulationRequest
-):
-    """Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration
-    and solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input
-    stops only the calculations that need it, and a value F refuses marks only its own section.
-    `comparison_matrix` lists tablet, capsule, powder and drink side by side. 404 for an unknown run or peptide.
-    """
-    from food.f_formulation.stage import (
-        assess_formulation,
-    )  # imported here: it needs Biopython, and the API starts without it
+def post_food_formulation_assessment(job_id: str, request: FormulationRequest):
+    """Module F for one ranked peptide of a finished run: the formulation matrix of one lot, one row per attribute, form (tablet_capsule, powder_sachet, ready_to_drink) and group of measurements. A row carries the mean, SD and n of the group, the spread (SD / mean; over 25% flags the row), the source (MEASURED or UNKNOWN), the confidence (HIGH: within the limit and two or more lots agree; MEDIUM; LOW; NONE with no data), the test needed and the status (not_started, pending_qc, measured, flagged). A measurement with no product form counts for every form of its attribute. Failed QC is left out and pending QC is counted and shown. Test data is included and marked. Nothing is computed across attributes or forms and there is no score. 404 for an unknown run or peptide."""
+    from food.f_formulation.stage import formulation_matrix
 
     _, run_dir = _finished_food_run(job_id)
-    candidate = next(
-        (c for c in _food_ranked_candidates(run_dir) if c["id"] == peptide_id), None
-    )
-    if candidate is None:
-        raise HTTPException(
-            404, f"{peptide_id} is not among the ranked peptides of this run"
-        )
-    predictions = candidate.get("predictions") or {}
-    ingredient = {
-        "id": peptide_id,
-        "sequence": candidate["sequence"],
-        "material_type": request.material_type,
-        "n_terminus": request.n_terminus,
-        "c_terminus": request.c_terminus,
-        "purity": request.purity,
-        "composition": request.composition,
-    }
-    measurements = (
-        request.experimental_measurements.model_dump(exclude_none=True)
-        if request.experimental_measurements
-        else None
-    )
-    assessment = assess_formulation(
-        ingredient,
-        request.dose_mg,
-        request.formulation_parameters.model_dump(exclude_none=True),
-        {
-            **(predictions.get("models") or {}),
-            "protease_susceptibility": predictions.get("cleavage") or {},
-        },
-        measurements,
-        [a.model_dump(mode="json") for a in request.experimental_assessments],
-    )
-    return FoodFormulationAssessment(peptide_id=peptide_id, assessment=assessment)
+    try:
+        return formulation_matrix(run_dir, request)
+    except UnknownPeptide as exc:
+        raise HTTPException(404, f"{request.candidate_id} is not among the ranked peptides of this run") from exc
+
 
 
 class FoodRunProtein(BaseModel):
     """One protein of the run: its saved record without the sequence, and the sequence's length."""
 
-    protein_id: str = Field(description="PRT-0001, numbered in input order after duplicates were left out.")
+    protein_id: str = Field(
+        description="PRT-0001, numbered in input order after duplicates were left out."
+    )
     length: int
-    sequence_checksum: str = Field(description="SHA-256 of the sequence: the library match key and the duplicate check.")
+    sequence_checksum: str = Field(
+        description="SHA-256 of the sequence: the library match key and the duplicate check."
+    )
     ingested_at: str
     accession: str | None = None
     name: str | None = None
@@ -2483,7 +2214,10 @@ class FoodRunProtein(BaseModel):
     precursor_end: int
     n_terminus: str
     c_terminus: str
-    allergen_flag: bool | None = Field(default=None, description="True or false when the library matched the protein, or the upload said so; null when not established. Null is not false.")
+    allergen_flag: bool | None = Field(
+        default=None,
+        description="True or false when the library matched the protein, or the upload said so; null when not established. Null is not false.",
+    )
     protein_family: str | None = None
     sequence_version: str | None = None
     uniprot_release: str | None = None
@@ -2491,8 +2225,13 @@ class FoodRunProtein(BaseModel):
     taxon_id: int | None = None
     source_status: str | None = None
     reviewed: bool | None = None
-    cluster: str | None = Field(default=None, description="The protein's cluster in this run, once the worker has assigned them.")
-    cluster_source: str | None = Field(default=None, description="family, sequence or protein_id.")
+    cluster: str | None = Field(
+        default=None,
+        description="The protein's cluster in this run, once the worker has assigned them.",
+    )
+    cluster_source: str | None = Field(
+        default=None, description="family, sequence or protein_id."
+    )
     supplier: str | None = None
     lot_id: str | None = None
     price_per_g: Any = None
@@ -2539,14 +2278,10 @@ def _food_ranked_candidates(run_dir: str) -> list[dict]:
             404, "Job reported success but the ranked candidates are missing"
         )
     candidates = [_nan_to_none(c) for c in read_ranked_peptides(run_dir)]
-    restore_parent_facts(candidates, load_protein_facts(run_dir))  # saved once per run, not on each candidate
+    restore_parent_facts(
+        candidates, load_protein_facts(run_dir)
+    )  # saved once per run, not on each candidate
     return restore_candidate_entities(restore_derived(candidates, run_dir), run_dir)
-
-
-def _food_controls(run_dir: str) -> list[dict]:
-    return _read_json_if_present(storage.join(run_dir, "ranking_report.json"), {}).get(
-        "controls", []
-    )
 
 
 def _food_review_log(run_dir: str) -> list[ReviewRecord]:
@@ -2566,7 +2301,7 @@ def _food_reviews(run_dir: str) -> dict[str, dict]:
 def get_food_dossier(
     job_id: str, peptide_id: str, format: Literal["json", "html", "pdf"] = "json"
 ):
-    """The review dossier of one ranked peptide: provenance, evidence, screening with applicability, gut stability, limitations, controls and an empty assay plan. `format=html` returns a readable page, `format=pdf` a PDF: an overview page, the shared-information page, then one page for the peptide."""
+    """The review dossier of one ranked peptide: provenance, evidence, screening with applicability, gut stability, limitations and an empty assay plan. `format=html` returns a readable page, `format=pdf` a PDF: an overview page, the shared-information page, then one page for the peptide."""
     _, run_dir = _finished_food_run(job_id)
     candidate = next(
         (c for c in _food_ranked_candidates(run_dir) if c["id"] == peptide_id), None
@@ -2577,7 +2312,6 @@ def get_food_dossier(
         )
     dossier = build_dossier(
         candidate,
-        _food_controls(run_dir),
         _food_reviews(run_dir).get(peptide_id),
         _food_run_summary(run_dir),
     )
@@ -2599,9 +2333,8 @@ def _pdf_response(body: bytes, filename: str) -> Response:
 
 @app.get("/api/v1/jobs/food/{job_id:path}/shortlist-dossiers.pdf")
 def get_food_shortlist_dossiers_pdf(job_id: str):
-    """One PDF for the biology lead: an overview page of the shortlisted peptides, a page with what is the same for every peptide (controls, assay-plan cells, shared limitations), then one page per shortlisted peptide, in shortlist order."""
+    """One PDF for the biology lead: an overview page of the shortlisted peptides, a page with what is the same for every peptide (assay-plan cells, shared limitations), then one page per shortlisted peptide, in shortlist order."""
     name, run_dir = _finished_food_run(job_id)
-    controls = _food_controls(run_dir)
     shortlisted = sorted(
         (
             c
@@ -2618,7 +2351,7 @@ def get_food_shortlist_dossiers_pdf(job_id: str):
     return _pdf_response(
         dossier_pdf(
             [
-                build_dossier(c, controls, reviews.get(c["id"]), summary)
+                build_dossier(c, reviews.get(c["id"]), summary)
                 for c in shortlisted
             ]
         ),
@@ -2628,11 +2361,10 @@ def get_food_shortlist_dossiers_pdf(job_id: str):
 
 @app.get("/api/v1/jobs/food/{job_id:path}/experiment-sheet")
 def get_food_experiment_sheet(job_id: str):
-    """CSV for the biology review: the shortlisted peptides in shortlist order, then the reference controls. Assay design, decision, reviewer and comments are left empty."""
+    """CSV for the biology review: the shortlisted peptides in shortlist order. Assay design, decision, reviewer and comments are left empty."""
     name, run_dir = _finished_food_run(job_id)
     body = experiment_sheet_csv(
         _food_ranked_candidates(run_dir),
-        _food_controls(run_dir),
         _food_reviews(run_dir),
     )
     return Response(
@@ -2717,84 +2449,49 @@ def put_food_review(job_id: str, peptide_id: str, request: ReviewRequest):
     )
 
 
-class FoodAssayResultSaved(BaseModel):
-    record: AssayResult = Field(
-        description="The stored result, with its id and the time the server recorded it."
+class FoodAssayDataSaved(BaseModel):
+    experiment: Experiment = Field(
+        description="The experiment as stored: with the measurements it already had when the id was in use, and the hash of each measurement's content."
     )
 
 
-class FoodAssayResultsResponse(BaseModel):
+class FoodAssayDataResponse(BaseModel):
     job_id: str
     peptide_id: str | None = Field(
         default=None,
         description="The peptide the list is limited to; null for every peptide of the run.",
     )
-    assay_results: list[AssayResult] = Field(
+    entries: list[AssayDataEntry] = Field(
         default_factory=list,
-        description="Grouped by peptide, in the order saved within each.",
+        description="One entry per experiment of a peptide, grouped by peptide, in the order saved.",
     )
 
 
-@app.post(
-    "/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/assay-results",
-    response_model=FoodAssayResultSaved,
-    status_code=201,
-)
-def post_food_assay_result(job_id: str, peptide_id: str, request: AssayResultInput):
-    """Record one assay result for a ranked peptide of a finished run. It is stored under the peptide's id in the run's `assays.json`, as an observation of its own: it never changes the peptide's
-    rank, predictions or evidence class, and the candidate files are not touched. `is_test_data` must be given. 404 when the run is unknown or unfinished, or the peptide is not ranked in it; 409 when the file kept changing while saving.
-    """
-    _, run_dir = _finished_food_run(job_id)
-    try:
-        return FoodAssayResultSaved(
-            record=add_assay_result(run_dir, peptide_id, request)
-        )
-    except FileNotFoundError:
-        raise HTTPException(
-            404, "Job reported success but the ranked candidates are missing"
-        )
-    except UnknownPeptide:
-        raise HTTPException(
-            404, f"{peptide_id} is not among the ranked peptides of this run"
-        )
-    except ConcurrentUpdate as exc:
-        raise HTTPException(409, str(exc))
-
-
-class FoodValidationApprovalSaved(BaseModel):
-    record: ValidationApproval = Field(
-        description="The stored decision, with its id and the time the server recorded it."
-    )
-
-
-class FoodValidationApprovalsResponse(BaseModel):
+class FoodAssaySummaryResponse(BaseModel):
     job_id: str
-    peptide_id: str | None = Field(
-        default=None,
-        description="The peptide the list is limited to; null for every peptide of the run.",
-    )
-    validation_approvals: list[ValidationApproval] = Field(
-        default_factory=list, description="In the order saved."
+    candidate_id: str
+    lot_id: str
+    include_test_data: bool
+    rows: list[MeasurementSummary] = Field(
+        default_factory=list,
+        description="One row per type, unit, set of conditions and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).",
     )
 
 
 @app.post(
-    "/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/validation-approvals",
-    response_model=FoodValidationApprovalSaved,
+    "/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/assay-data",
+    response_model=FoodAssayDataSaved,
     status_code=201,
 )
-def post_food_validation_approval(
-    job_id: str, peptide_id: str, request: ValidationApprovalInput
-):
-    """Record a reviewer's biological validation decision (`Approved` or `Not approved`) for a ranked peptide as one material, citing the stored assay results it rests on (real data with QC Pass, of
-    this peptide and material). The latest decision for a peptide, material and batch stands; Module F does not use it. 404 when the run is unknown or
-    unfinished or the peptide is not ranked in it; 422 for a cited result that does not qualify; 409 when the file kept changing while saving.
+def post_food_assay_data(job_id: str, peptide_id: str, request: Experiment):
+    """Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement
+    is an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the
+    model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;
+    409 when the file kept changing while saving.
     """
     _, run_dir = _finished_food_run(job_id)
     try:
-        return FoodValidationApprovalSaved(
-            record=add_validation_approval(run_dir, peptide_id, request)
-        )
+        return FoodAssayDataSaved(experiment=add_experiment(run_dir, peptide_id, request))
     except FileNotFoundError:
         raise HTTPException(
             404, "Job reported success but the ranked candidates are missing"
@@ -2803,37 +2500,49 @@ def post_food_validation_approval(
         raise HTTPException(
             404, f"{peptide_id} is not among the ranked peptides of this run"
         )
-    except InvalidApproval as exc:
+    except InvalidMeasurement as exc:
         raise HTTPException(422, str(exc))
     except ConcurrentUpdate as exc:
         raise HTTPException(409, str(exc))
 
 
 @app.get(
-    "/api/v1/jobs/food/{job_id:path}/validation-approvals",
-    response_model=FoodValidationApprovalsResponse,
+    "/api/v1/jobs/food/{job_id:path}/assay-data",
+    response_model=FoodAssayDataResponse,
 )
-def get_food_validation_approvals(job_id: str, peptide_id: str | None = None):
-    """The biological validation decisions stored for the run, or for one peptide when `peptide_id` is given, in the order saved; empty before any is saved."""
+def get_food_assay_data(job_id: str, peptide_id: str | None = None):
+    """The experiments stored for the run, or for one peptide when `peptide_id` is given; empty before any is saved."""
     name, run_dir = _finished_food_run(job_id)
-    return FoodValidationApprovalsResponse(
-        job_id=name,
-        peptide_id=peptide_id,
-        validation_approvals=validation_approvals(run_dir, peptide_id),
+    return FoodAssayDataResponse(
+        job_id=name, peptide_id=peptide_id, entries=assay_entries(run_dir, peptide_id)
     )
 
 
 @app.get(
-    "/api/v1/jobs/food/{job_id:path}/assay-results",
-    response_model=FoodAssayResultsResponse,
+    "/api/v1/jobs/food/{job_id:path}/assay-data-summary",
+    response_model=FoodAssaySummaryResponse,
 )
-def get_food_assay_results(job_id: str, peptide_id: str | None = None):
-    """The assay results stored for the run, grouped by peptide, or for one peptide when `peptide_id` is given; empty before any is saved."""
+def get_food_assay_data_summary(
+    job_id: str,
+    candidate_id: str,
+    lot_id: str,
+    include_test_data: bool = True,
+    experiment_id: str | None = None,
+):
+    """What the usable measurements of one candidate lot add up to: mean, sample standard deviation, count and pending count per type, unit and set of conditions. A measurement with QC failed is left out,
+    and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out; `experiment_id` keeps only the measurements of that experiment."""
     name, run_dir = _finished_food_run(job_id)
-    return FoodAssayResultsResponse(
+    return FoodAssaySummaryResponse(
         job_id=name,
-        peptide_id=peptide_id,
-        assay_results=assay_results(run_dir, peptide_id),
+        candidate_id=candidate_id,
+        lot_id=lot_id,
+        include_test_data=include_test_data,
+        rows=summarize(
+            [e for e in assay_entries(run_dir, candidate_id) if experiment_id is None or e.experiment.id == experiment_id],
+            candidate_id,
+            lot_id,
+            include_test_data,
+        ),
     )
 
 

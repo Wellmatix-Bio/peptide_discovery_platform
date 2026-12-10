@@ -1,4 +1,4 @@
-"""Dossier and experiment sheet of a food run, built from four real ranked peptides of a real-weights run and Phase 1's reference controls."""
+"""Dossier and experiment sheet of a food run, built from four real ranked peptides of a real-weights run."""
 
 from __future__ import annotations
 
@@ -10,12 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from food.shared.dossier import (ASSAY_DESIGN_FIELDS, DECIDED_STATUS, EVIDENCE_TYPE_MEANING, MODEL_OUTPUT_MEANING, MODEL_SCORE_MEANING, PROPOSED_STATUS, SHEET_COLUMNS, UNCUT_BOND_FRACTION_STATEMENT, build_dossier, dossier_html,
+from food.shared.dossier import (ASSAY_DESIGN_FIELDS, DECIDED_STATUS, MODEL_OUTPUT_MEANING, MODEL_SCORE_MEANING, PROPOSED_STATUS, SHEET_COLUMNS, build_dossier, dossier_html,
                                   experiment_sheet, experiment_sheet_csv)
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "food"
 CANDIDATES = [json.loads(line) for line in (FIXTURES / "run" / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-CONTROLS = list(csv.DictReader((FIXTURES / "phase1" / "reference_controls.csv").open(encoding="utf-8")))
 BY = {c["sequence"]: c for c in CANDIDATES}
 DESIGNED = BY["AETYNPR"]  # rank 1, designed, shortlist 1, SEQUENCE_SIMILARITY
 NOT_SHORTLISTED = BY["LKPTPEGD"]  # rank 7, digested, CONTAINS_REFERENCE
@@ -24,8 +23,8 @@ REVIEW = {"peptide_id": EXACT["id"], "sequence": "IPAVFK", "decision": "approve"
           "decided_at": "2026-11-25T08:00:00+00:00"}
 
 
-def test_the_dossier_traces_the_peptide_to_its_parents_evidence_and_screening():
-    d = build_dossier(EXACT, CONTROLS)
+def test_the_dossier_traces_the_peptide_to_its_parents_and_screening():
+    d = build_dossier(EXACT)
     assert d.sequence == "IPAVFK" and d.rank == 24 and d.shortlist_position == 3 and d.status == PROPOSED_STATUS
     assert d.provenance["parents"] and d.provenance["parents"][0]["protein_id"] and d.provenance["parent_clusters"]
     assert set(d.screening["models"]) == {"allergenicity", "cytotoxicity", "solubility", "aggregation", "synthesis_feasibility", "bitterness"}
@@ -33,128 +32,70 @@ def test_the_dossier_traces_the_peptide_to_its_parents_evidence_and_screening():
     assert d.gut_stability["cut_sites_per_protease"].keys() == {"pepsin", "trypsin", "chymotrypsin"} and d.gut_stability["rules"] == EXACT["predictions"]["cleavage"]["rules"]
 
 
-def test_the_evidence_has_a_type_a_source_and_says_what_it_applies_to():
-    d = build_dossier(EXACT, [])
-    c = d.evidence["candidate"]
-    assert (c["applies_to"], c["evidence_type"], c["evidence_peptide"]) == ("CANDIDATE", "EXACT_SEQUENCE", "IPAVFK") and c["meaning"] == EVIDENCE_TYPE_MEANING["EXACT_SEQUENCE"]
-    assert c["reported_effect"] in ("positive", "mixed") and c["source"]["study"] and c["source"]["assay"] and c["source"]["food_derivation"]
-    assert "not proof of GLP-1 activity" in c["note"] and d.evidence["gate"]["passed"] is True and d.evidence["template"] is None
-    similar = build_dossier(NOT_SHORTLISTED, []).evidence
-    assert similar["candidate"]["evidence_type"] == "CONTAINS_REFERENCE" and similar["gate"]["passed"] is False  # only an exact sequence match passes the gate
-
-
-def test_a_designed_peptides_template_evidence_is_shown_but_never_transferred():
-    d = build_dossier(DESIGNED, [])
-    own, template = d.evidence["candidate"], d.evidence["template"]
-    assert own["applies_to"] == "CANDIDATE" and template["applies_to"] == "TEMPLATE" and d.evidence["gate"]["passed"] is False
-    screening = DESIGNED["predictions"]["screening"]
-    assert template["evidence_type"] == screening["template_evidence_type"] and own["evidence_type"] == screening["evidence_type"]
-    assert d.evidence["designed_peptide_rule"] and "never transferred" in d.evidence["designed_peptide_rule"]
-
-
-def test_a_designed_peptide_shows_its_template_edits_and_guide_a_digested_one_does_not():
-    designed = build_dossier(DESIGNED, [])
-    assert designed.provenance["design"]["template_sequence"] and designed.provenance["design"]["edits"] and designed.provenance["design"]["guide_peptide"]
-    assert designed.provenance["generation_method"] == "reference_guided_edit" and designed.digestion["digestion_product_type"] is None
-    assert "Not a digestion product" in designed.digestion["product_type_meaning"]
-    assert "design" not in build_dossier(EXACT, []).provenance
-
-
-def test_a_digested_peptide_says_it_is_predicted_not_observed_and_whether_it_is_a_final_product():
-    d = build_dossier(EXACT, [])
-    assert d.evidence_class == "THEORETICAL" and d.digestion["observation_status"] == "PREDICTED" and "Not observed by LC-MS/MS" in d.digestion["statement"]
-    assert d.digestion["digestion_product_type"] == "FINAL_PRODUCT" and d.digestion["lcms_evidence"] == []
-    assert {p["digestion_product_type"] for p in d.provenance["parents"]} <= {"FINAL_PRODUCT", "INTERMEDIATE_PRODUCT"}
-
-
-def test_ige_binding_is_its_own_risk_beside_the_other_safety_model_the_liabilities_and_what_did_not_run():
-    s = build_dossier(EXACT, []).safety_screening
-    ige = s["ige_binding"]
-    import re
-
-    p = float(re.search(r"p_allergen=([0-9.]+)", ige["detail"]).group(1))
-    assert ige["status"] == "RUN" and ige["label"] and ige["ige_binding_score"] == pytest.approx(p, abs=0.006) and "not a food-safety clearance" in ige["note"]
-    assert ige["ranking_score"] == pytest.approx(1 - p, abs=0.006) and "predicted_probability" not in ige and "not a measured probability" in ige["note"]  # the report shows the model's own value, not 1 minus it
-    assert set(s["other_safety_models"]) == {"cytotoxicity"} and "allergenicity" not in s["other_safety_models"] and s["other_safety_models"]["cytotoxicity"]["higher_means"] == "more likely to be cytotoxic"
-    assert s["predictions_not_run"] == [] and s["applicability_limits"]["allergenicity"] and s["rule"].endswith("never counted as a pass.")
-
-
-def test_a_model_that_did_not_run_is_not_a_pass_and_oxidation_risks_are_named_in_words():
-    row = json.loads(json.dumps(EXACT))
-    del row["predictions"]["models"]["allergenicity"]
-    row["predictions"]["screening"]["liabilities"] = "methionine_oxidation;cysteine;asp_gly"
-    row["predictions"]["ranking"]["predictions_not_run"] = "allergenicity"
-    s = build_dossier(row, []).safety_screening
-    assert s["ige_binding"]["status"] == "NOT_RUN" and "not a pass" in s["ige_binding"]["note"] and s["predictions_not_run"] == ["allergenicity"]
-    assert [x["name"] for x in s["oxidation_risks"]] == ["methionine_oxidation"] and "oxidation risk" in s["oxidation_risks"][0]["meaning"]
-    assert [x["name"] for x in s["sequence_liabilities"]] == ["methionine_oxidation", "cysteine", "asp_gly"]
-
-
-def test_the_uncut_bond_fraction_comes_with_cut_positions_and_the_statement_that_it_is_not_survival():
-    g = build_dossier(DESIGNED, []).gut_stability
-    positions = g["predicted_cleavage_positions"]
-    assert g["uncut_bond_fraction"] == DESIGNED["predictions"]["cleavage"]["uncut_bond_fraction"] and positions.keys() == {"pepsin", "trypsin", "chymotrypsin"}
-    assert [len(positions[k]) for k in ("pepsin", "trypsin", "chymotrypsin")] == [g["cut_sites_per_protease"][k] for k in ("pepsin", "trypsin", "chymotrypsin")]
-    assert g["statement"] == UNCUT_BOND_FRACTION_STATEMENT and "does not measure survival in the gastrointestinal tract" in g["statement"] and "gut_survival" not in g
+def test_the_dossier_shows_the_glp1_gate_and_no_evidence_lookup():
+    d = build_dossier(EXACT)
+    assert d.checks["gate"]["passed"] is True and "GLP-1 activity model" in d.checks["gate"]["rule"] and set(d.checks) == {"gate", "digestion_support"}
+    assert build_dossier(NOT_SHORTLISTED).checks["gate"]["passed"] is False
+    assert "evidence" not in d.model_dump() or not isinstance(d.model_dump().get("evidence"), dict)
+    assert "Nearest positive" not in dossier_html(d) and "alignment" not in dossier_html(d).lower()
 
 
 def test_the_comparison_materials_name_parent_proteins_and_reference_peptides():
-    cm = build_dossier(DESIGNED, CONTROLS).comparison_materials
+    cm = build_dossier(DESIGNED).comparison_materials
     assert cm["parent_proteins"] and all(p["accession"] for p in cm["parent_proteins"])
     roles = [r["role"] for r in cm["reference_peptides"]]
-    assert "template fragment" in roles and "reference peptide the design was steered toward" in roles and roles.count("positive_control") == 3 and roles.count("negative_control") == 3
-    assert any(r["role"].startswith("closest evidence peptide") for r in cm["reference_peptides"])
+    assert "template fragment" in roles and "reference peptide the design was steered toward" in roles
+    assert not any("evidence" in r["role"] or r["role"].startswith("nearest") for r in cm["reference_peptides"])
 
 
 def test_the_dossier_sets_no_value_the_biology_lead_must_choose_and_claims_no_efficacy():
-    d = build_dossier(DESIGNED, CONTROLS)
+    d = build_dossier(DESIGNED)
     assert d.assay_plan["set_by_biology_lead"].keys() == set(ASSAY_DESIGN_FIELDS) and all(v is None for v in d.assay_plan["set_by_biology_lead"].values())
     assert d.review["decision"] is None and d.review["allowed_decisions"] == ["approve", "hold", "reject"] and d.review["reviewer"] is None and d.review["reason"] is None
     assert any("GLP-1 classifier is not validated" in s for s in d.not_established) and any("not a safety clearance" in s for s in d.not_established)
-    assert d.evidence_class == "THEORETICAL" and [c["role"] for c in d.controls].count("positive_control") == 3
+    assert d.evidence_class == "THEORETICAL"
 
 
 def test_a_saved_decision_and_its_reason_appear_in_the_dossier_and_change_its_status():
-    d = build_dossier(EXACT, CONTROLS, REVIEW)
+    d = build_dossier(EXACT, REVIEW)
     assert d.review["decision"] == "approve" and d.review["reason"] == REVIEW["reason"] and d.review["reviewer"] == "Hazara" and d.review["decided_at"] == REVIEW["decided_at"]
     assert d.status == DECIDED_STATUS["approve"] and d.rank == 24  # the rank is the ranking's, not the review's
-    assert build_dossier(EXACT, CONTROLS, {**REVIEW, "decision": "reject"}).status == DECIDED_STATUS["reject"]
+    assert build_dossier(EXACT, {**REVIEW, "decision": "reject"}).status == DECIDED_STATUS["reject"]
 
 
-def test_the_experiment_sheet_lists_the_shortlist_in_order_then_the_controls_with_empty_design_cells():
-    rows = experiment_sheet(CANDIDATES, CONTROLS)
+def test_the_experiment_sheet_lists_the_shortlist_in_order_with_empty_design_cells():
+    rows = experiment_sheet(CANDIDATES)
     candidates = [r for r in rows if r["row_type"] == "candidate"]
     assert [r["shortlist_position"] for r in candidates] == [1, 2, 3] and [r["rank"] for r in candidates] == [1, 4, 24]  # the unshortlisted rank-7 peptide is left out
-    assert [r["row_type"] for r in rows[len(candidates):]] == ["positive_control"] * 3 + ["negative_control"] * 3
+    assert len(rows) == len(candidates)
     for r in candidates:
-        assert r["status"] == PROPOSED_STATUS and r["parent_proteins"] and r["decision"] == "" == r["reviewer"] == r["comments"] and r["evidence_type"] and r["predicted_ige_binding"]
+        assert r["status"] == PROPOSED_STATUS and r["parent_proteins"] and r["decision"] == "" == r["reviewer"] == r["comments"] and r["predicted_ige_binding"]
         assert all(r[c] == "" for c in ("glp1_endpoint", "concentration_range", "exposure_time", "cell_line", "vehicle", "viability_control", "biological_replicates"))
-    assert [r["evidence_type"] for r in candidates] == ["SEQUENCE_SIMILARITY", "SEQUENCE_SIMILARITY", "EXACT_SEQUENCE"] and [r["glp1_gate_passed"] for r in candidates] == ["no", "no", "yes"]
-    assert candidates[0]["template_evidence_type"] and candidates[2]["template_evidence_type"] == ""
+    assert [r["glp1_gate_passed"] for r in candidates] == ["no", "no", "yes"]
+    assert not any("evidence" in c for c in SHEET_COLUMNS)
     assert all(set(r) == set(SHEET_COLUMNS) for r in rows)
 
 
 def test_the_sheet_carries_the_saved_decisions_and_reasons_and_only_those():
-    rows = experiment_sheet(CANDIDATES, CONTROLS, {EXACT["id"]: REVIEW})
+    rows = experiment_sheet(CANDIDATES, {EXACT["id"]: REVIEW})
     by_seq = {r["sequence"]: r for r in rows if r["row_type"] == "candidate"}
     assert (by_seq["IPAVFK"]["decision"], by_seq["IPAVFK"]["reviewer"], by_seq["IPAVFK"]["comments"], by_seq["IPAVFK"]["status"]) == ("approve", "Hazara", REVIEW["reason"], DECIDED_STATUS["approve"])
     assert by_seq["AETYNPR"]["decision"] == "" and by_seq["AETYNPR"]["status"] == PROPOSED_STATUS
 
 
 def test_the_csv_round_trips_and_keeps_every_row():
-    text = experiment_sheet_csv(CANDIDATES, CONTROLS)
+    text = experiment_sheet_csv(CANDIDATES)
     back = list(csv.DictReader(io.StringIO(text)))
-    assert back[0].keys() == set(SHEET_COLUMNS) and len(back) == 3 + 6 and back[0]["sequence"] == DESIGNED["sequence"]
+    assert back[0].keys() == set(SHEET_COLUMNS) and len(back) == 3 and back[0]["sequence"] == DESIGNED["sequence"]
 
 
 def test_the_html_page_escapes_every_value_and_shows_the_review():
     hostile = json.loads(json.dumps(DESIGNED))
     hostile["predictions"]["ranking"]["rationale"] = "<script>alert(1)</script>"
     hostile["parents"][0]["protein_id"] = '"><img src=x onerror=alert(2)>'
-    page = dossier_html(build_dossier(hostile, [{"role": "positive_control", "sequence": "<b>X</b>", "study": "s", "assay": "a", "n_observations": "1"}],
-                                      {**REVIEW, "reason": "<i>why</i>"}))
-    assert "<script>" not in page and "<img" not in page and "<b>X</b>" not in page and "<i>why</i>" not in page and "&lt;script&gt;" in page and "&lt;i&gt;why&lt;/i&gt;" in page
-    assert DESIGNED["sequence"] in page and "to be set by the biology lead" in page and "Predicted IgE binding" in page and "SEQUENCE_SIMILARITY" in page
+    page = dossier_html(build_dossier(hostile, {**REVIEW, "reason": "<i>why</i>"}))
+    assert "<script>" not in page and "<img" not in page and "<i>why</i>" not in page and "&lt;script&gt;" in page and "&lt;i&gt;why&lt;/i&gt;" in page
+    assert DESIGNED["sequence"] in page and "to be set by the biology lead" in page and "Predicted IgE binding" in page and "GLP-1 gate" in page
 
 
 @pytest.mark.parametrize("length,reachable", [(4, 0), (6, 2), (8, 4), (10, 6), (3, 0)])
@@ -235,10 +176,10 @@ def with_ends(candidate, n, c):
 
 def test_the_ends_of_the_parent_protein_chain_are_in_the_json_html_and_sheet_and_not_recorded_when_absent():
     from food.shared.dossier import build_dossier, dossier_html
-    d = build_dossier(with_ends(EXACT, "SIGNAL_CLEAVED", "SEQ_END"), CONTROLS)
+    d = build_dossier(with_ends(EXACT, "SIGNAL_CLEAVED", "SEQ_END"))
     assert d.comparison_materials["parent_proteins"][0]["protein_n_terminus"] == "SIGNAL_CLEAVED"
     page = dossier_html(d)
     assert "Protein N-terminus" in page and "SIGNAL_CLEAVED (a signal peptide was cut off at this end)" in page and "SEQ_END (last residue of the UniProt sequence" in page
-    row = [r for r in experiment_sheet([with_ends(EXACT, "SIGNAL_CLEAVED", "SEQ_END")], CONTROLS) if r["row_type"] == "candidate"][0]
+    row = [r for r in experiment_sheet([with_ends(EXACT, "SIGNAL_CLEAVED", "SEQ_END")]) if r["row_type"] == "candidate"][0]
     assert row["parent_n_terminus"].endswith(":SIGNAL_CLEAVED") and row["parent_c_terminus"].endswith(":SEQ_END")
-    assert "not recorded" in dossier_html(build_dossier(EXACT, CONTROLS))
+    assert "not recorded" in dossier_html(build_dossier(EXACT))

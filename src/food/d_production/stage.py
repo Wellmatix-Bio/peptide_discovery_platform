@@ -1,44 +1,32 @@
-"""What it takes to make a candidate peptide from its parent protein: theoretical yield, enzymatic release routes and molecular properties. All values are theoretical."""
+"""Module D: what it takes to make one candidate peptide from one protein: the theoretical yield, the yield after the measured release, recovery and purity, and the cost."""
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass, replace
-
-from Bio.SeqUtils.ProtParam import ProteinAnalysis
+from math import prod
 
 from food.a_proteins.fasta import Substrate
+from food.a_proteins.protein import working as working_protein
 from food.b_digestion.engine import cumulative_cleavages
-from food.b_digestion.masses import avg_mass, mono_mass
-from food.b_digestion.settings import DEFAULT_SETTINGS, Pathway, Settings, Stage
-
-INTACT = "intact"  # both ends are cut and nothing inside is cut
-NEEDS_MISSED_CLEAVAGES = "needs_missed_cleavages"  # both ends are cut, but the enzymes also cut inside it: it survives only if those cuts are missed
-DESTROYED_LATER = "destroyed_in_later_stage"  # released at one stage, cut inside at a later stage of the same route
-NOT_RELEASED = "not_released"  # no stage of the route cuts both ends
-
-
-THERMOLYSIN_RULE = {
-    "pattern": r"[^DE](?=[AFILMV][^P])",
-    "source": "Expasy PeptideCutter (Gasteiger 2005), https://web.expasy.org/peptide_cutter/",
-    "description": "Thermolysin: before A/F/I/L/M/V (not before P), not after D/E. No pH range: the rule does not state one.",
-}
-PRODUCTION_SETTINGS = replace(
-    DEFAULT_SETTINGS,
-    name=f"{DEFAULT_SETTINGS.name}+thermolysin",
-    pathways=(
-        *DEFAULT_SETTINGS.pathways,
-        Pathway("thermolysin_only", (Stage("hydrolysis", ("thermolysin",)),)),
-    ),
-    custom_enzymes=(("thermolysin", json.dumps(THERMOLYSIN_RULE, sort_keys=True)),),
+from food.b_digestion.masses import avg_mass
+from food.b_digestion.settings import DEFAULT_SETTINGS, Settings, with_options
+from food.d_production.schema import (
+    INTACT,
+    NEEDS_MISSED_CLEAVAGES,
+    DESTROYED_LATER,
+    NOT_RELEASED,
+    ActualYield,
+    Figure,
+    InternalCut,
+    MeasuredInput,
+    ProductionCost,
+    ProductionRequest,
+    ProductionResult,
+    ReleaseRoute,
+    TheoreticalYield,
 )
-PRODUCTION_SETTINGS.validate()
-
-PROTON_MASS = 1.007276466621  # Da
-PH = 7.4
-
-
-# 1. Theoretical yield
+from food.e_validation.stage import MeasurementSummary, assay_entries, summarize
+from food.shared.module_entities import AssayDataEntry, MeasurementType
+from food.shared.run_store import read_proteins, read_ranked_peptides
 
 
 def theoretical_yield(
@@ -67,44 +55,6 @@ def theoretical_yield(
         )
     except KeyError as exc:
         raise ValueError(f"non-standard residue {exc} in the sequence") from exc
-
-
-# 2. Enzymatic release routes
-
-
-@dataclass(frozen=True)
-class InternalCut:
-    position_in_peptide: int  # 1-based residue after which the bond is cut
-    residue: str
-    cleaved_by: tuple[str, ...]  # 'stage:enzyme'
-
-
-@dataclass(frozen=True)
-class ReleaseRoute:
-    peptide: str
-    protein_id: str
-    start: int  # 1-based, in the protein sequence
-    end: int
-    pathway: str
-    release_stage: (
-        str | None
-    )  # first stage after which both ends are cut; None when no stage does
-    n_boundary: tuple[
-        str, ...
-    ]  # 'stage:enzyme' cutting before the peptide by the end of the route; ('protein_terminus',) when it starts the chain; () when uncut
-    c_boundary: tuple[str, ...]
-    internal_cuts_at_release: tuple[
-        InternalCut, ...
-    ]  # inside the peptide when it is released
-    internal_cuts_final: tuple[InternalCut, ...]  # inside it after the last stage
-    missed_cleavages_required: (
-        int  # internal cuts at release that must be missed for the peptide to survive
-    )
-    verdict: str
-
-    @property
-    def releases_intact(self) -> bool:
-        return self.verdict == INTACT
 
 
 def _boundary(cuts: dict[int, list[str]], site: int, terminus: bool) -> tuple[str, ...]:
@@ -187,167 +137,127 @@ def release_routes(
     return routes
 
 
-# 3. Molecular properties: linear, free termini, no modifications
+class ProductionError(ValueError):
+    """The candidate, protein, pathway or experiment of the request cannot be assessed."""
 
 
-@dataclass(frozen=True)
-class MolecularProperties:
-    sequence: str
-    length: int
-    monoisotopic_mass: float  # Da: residue masses + water
-    net_charge_ph7_4: float  # Henderson-Hasselbalch (Biopython ProtParam: pKa of the termini and side chains)
-    gravy: float  # Kyte-Doolittle, mean over the residues
-    aromatic_count: int  # F, W, Y
-    aromatic_fraction: float
-    cysteine_count: int
-    mz_plus1: float  # (mass + proton) / 1
-    mz_plus2: float  # (mass + 2 protons) / 2
+class UnknownCandidate(ProductionError):
+    """The run has no ranked peptide with this id."""
 
 
-def molecular_properties(sequence: str) -> MolecularProperties:
-    """Raises ValueError on an empty sequence or a residue other than the 20 standard amino acids."""
-    if not sequence:
-        raise ValueError("empty sequence")
-    try:
-        mass = mono_mass(sequence)
-    except KeyError as exc:
-        raise ValueError(f"non-standard residue {exc} in {sequence}") from exc
-    analysis = ProteinAnalysis(sequence)
-    aromatic = sum(sequence.count(a) for a in "FWY")
-    return MolecularProperties(
-        sequence=sequence,
-        length=len(sequence),
-        monoisotopic_mass=mass,
-        net_charge_ph7_4=analysis.charge_at_pH(PH),
-        gravy=analysis.gravy(),
-        aromatic_count=aromatic,
-        aromatic_fraction=aromatic / len(sequence),
-        cysteine_count=sequence.count("C"),
-        mz_plus1=mass + PROTON_MASS,
-        mz_plus2=(mass + 2 * PROTON_MASS) / 2,
-    )
+_MEASURED_INPUTS = {
+    "release_efficiency": MeasurementType.release_efficiency,
+    "purification_recovery": MeasurementType.purification_recovery,
+    "purity": MeasurementType.purity,
+}
 
 
-# 4. One peptide from one protein: yield, production route and molecular properties together
-
-_VERDICT_ORDER = (
-    INTACT,
-    NEEDS_MISSED_CLEAVAGES,
-    DESTROYED_LATER,
-    NOT_RELEASED,
-)  # best first
-
-
-@dataclass(frozen=True)
-class PathwayYield:
-    pathway: str
-    intact_copies: int  # places where this pathway alone releases the peptide intact
-    max_yield: float | None  # in the unit of available_mass; None without a mass
-    yield_fraction: float
+def _experiment_conditions(entries: list[AssayDataEntry], request: ProductionRequest) -> list:
+    """The test conditions of the experiment's measurements of this candidate and lot."""
+    found = [
+        m.conditions
+        for e in entries
+        if e.experiment.id == request.experiment_id
+        for m in e.experiment.measurements
+        if m.candidate_id == request.candidate_id and m.lot_id == request.lot_id
+    ]
+    if not found:
+        raise ProductionError(f"experiment {request.experiment_id} has no measurements of lot {request.lot_id} for {request.candidate_id}")
+    return found
 
 
-@dataclass(frozen=True)
-class IngredientAssessment:
-    available_mass: float | None  # None when not given
-    max_yield: (
-        float | None
-    )  # the selected pathway's yield, in the unit of available_mass; None without a mass
-    yield_fraction: float  # the selected pathway's: the share of the protein mass that can become the peptide
-    pathway_yields: tuple[
-        PathwayYield, ...
-    ]  # every pathway of the settings, in their order
-    production_route: (
-        ReleaseRoute  # the best route of the digestion settings, see assess_ingredient
-    )
-    release_verdict: str
-    internal_cleavage_sites: tuple[
-        InternalCut, ...
-    ]  # every cut inside the peptide by the end of that route
-    length: int
-    monoisotopic_mass: float
-    net_charge_ph7_4: float
-    gravy: float  # Kyte-Doolittle
-    aromatic_fraction: float
-    cysteine_count: int
-    mz_plus1: float
-    mz_plus2: float
+def _measured_input(name: str, summaries: list[MeasurementSummary], conditions: list | None, notes: list[str]) -> MeasuredInput:
+    """The one group of measurements of this type to average: the group under the experiment's conditions, or the only group there is. Unknown, with a note, when there is none or no way to choose."""
+    groups = [s for s in summaries if s.type == _MEASURED_INPUTS[name] and (conditions is None or s.conditions in conditions)]
+    unknown = MeasuredInput(mean=None, sd=None, n=0, conditions=None, basis=None)
+    if not groups:
+        notes.append(f"{name}: no usable measurement" + (" under the conditions of the experiment" if conditions else ""))
+        return unknown
+    if len(groups) > 1:
+        notes.append(f"{name}: measurements under {len(groups)} sets of test conditions; give experiment_id to choose one")
+        return unknown
+    g = groups[0]
+    if not 0 <= g.mean <= 1 or (name == "purity" and g.mean == 0):
+        notes.append(f"{name}: the mean {g.mean} is out of range")
+        return unknown
+    return MeasuredInput(mean=g.mean, sd=g.sd, n=g.n, conditions=g.conditions, basis="MEASURED")
 
 
-def assess_ingredient(
-    peptide_sequence: str,
-    protein_sequence: str,
-    available_mass: float | None,
-    digestion_settings: Settings,
-) -> IngredientAssessment:
-    """The theoretical yield, the best production route and the molecular properties of one peptide made from one protein.
+def _figure(value: float | None, basis: str | None) -> Figure:
+    return Figure(value=value, basis=basis if value is not None else None)
 
-    The yield is worked out for each pathway on its own: it counts the places where that pathway alone releases the peptide intact, so it is 0 for a pathway that releases it intact
-    nowhere. The selected pathway is the one with the highest yield (the first in the settings' order among equals) and the best route is its first intact place. When no pathway
-    releases the peptide intact the best route is the one with the best verdict (needs missed cleavages, then destroyed later, then not released); among equals the fewest missed
-    cleavages, then the fewest internal cuts, then the first in the order of the settings' pathways and of the places in the protein. Raises ValueError when the protein does not
-    contain the peptide, for a negative mass or a residue other than the 20 standard amino acids. Without an available mass the maximum yield is None and the yield fraction is
-    still given.
+
+def _times(*factors: float | None) -> float | None:
+    return None if any(f is None for f in factors) else float(prod(factors))
+
+
+def _plus(*terms: float | None) -> float | None:
+    return None if any(t is None for t in terms) else float(sum(terms))
+
+
+def _over(numerator: float | None, denominator: float | None) -> float | None:
+    return None if numerator is None or not denominator else numerator / denominator
+
+
+def produce(run_dir: str, request: ProductionRequest) -> ProductionResult:
+    """The theoretical yield, the actual yield and the cost of making the candidate from the protein, for one lot.
+
+    A measurement made for a product form is not used. A figure is unknown (value and basis None) when an input it needs is unknown; it is MEASURED when it rests on a measured input, THEORETICAL for the theoretical yield, and has no basis when
+    it rests on the request's numbers alone. Raises ProductionError for a candidate that is not ranked in the run or is a designed peptide, a protein that is not the run's or does not
+    contain the peptide, a pathway Module B does not have, or an experiment without measurements for the lot.
     """
-    protein = Substrate(
-        substrate_id="protein",
-        accession="protein",
-        precursor_start=1,
-        precursor_end=len(protein_sequence),
-        sequence=protein_sequence,
-    )
-    routes = release_routes(peptide_sequence, protein, digestion_settings)
-    pathway_yields = tuple(
-        PathwayYield(
-            pathway=pathway.id,
-            intact_copies=copies,
-            max_yield=(
-                None
-                if available_mass is None
-                else theoretical_yield(
-                    protein_sequence, peptide_sequence, available_mass, copies
-                )
-            ),
-            yield_fraction=theoretical_yield(
-                protein_sequence, peptide_sequence, 1.0, copies
-            ),
-        )
-        for pathway in digestion_settings.pathways
-        for copies in [
-            sum(1 for r in routes if r.pathway == pathway.id and r.releases_intact)
-        ]
-    )  # one route per place and pathway
-    chosen = max(
-        pathway_yields, key=lambda y: y.intact_copies
-    )  # max keeps the first of equals
-    if chosen.intact_copies:
-        best = next(
-            r for r in routes if r.pathway == chosen.pathway and r.releases_intact
-        )
-    else:
-        best = min(
-            enumerate(routes),
-            key=lambda item: (
-                _VERDICT_ORDER.index(item[1].verdict),
-                item[1].missed_cleavages_required,
-                len(item[1].internal_cuts_final),
-                item[0],
-            ),
-        )[1]
-    props = molecular_properties(peptide_sequence)
-    return IngredientAssessment(
-        available_mass=available_mass,
-        max_yield=chosen.max_yield,
-        yield_fraction=chosen.yield_fraction,
-        pathway_yields=pathway_yields,
-        production_route=best,
-        release_verdict=best.verdict,
-        internal_cleavage_sites=best.internal_cuts_final,
-        length=props.length,
-        monoisotopic_mass=props.monoisotopic_mass,
-        net_charge_ph7_4=props.net_charge_ph7_4,
-        gravy=props.gravy,
-        aromatic_fraction=props.aromatic_fraction,
-        cysteine_count=props.cysteine_count,
-        mz_plus1=props.mz_plus1,
-        mz_plus2=props.mz_plus2,
+    candidate = next((c for c in read_ranked_peptides(run_dir) if c["id"] == request.candidate_id), None)
+    if candidate is None:
+        raise UnknownCandidate(f"{request.candidate_id} is not among the ranked peptides of this run")
+    if candidate["origin_type"] == "SYNTHETIC_DESIGN":
+        raise ProductionError("A designed peptide is not made by digesting a food protein")
+    protein = next((working_protein(p) for p in read_proteins(run_dir) if p.protein_id == request.protein_id), None)
+    if protein is None:
+        raise ProductionError(f"{request.protein_id} is not a protein of this run")
+    settings = with_options(DEFAULT_SETTINGS, pathways=[request.pathway], max_missed_cleavages=request.max_missed_cleavages)  # ValueError for a pathway Module B lacks
+    peptide = candidate["sequence"]
+    routes = release_routes(peptide, protein, settings)
+    limit = request.max_missed_cleavages  # Module B keeps a peptide only while its internal cuts stay within the limit
+    copies = sum(1 for r in routes if r.verdict != NOT_RELEASED and r.missed_cleavages_required <= limit and len(r.internal_cuts_final) <= limit)
+    theoretical = _figure(theoretical_yield(protein.sequence, peptide, 1.0, copies), "THEORETICAL")
+
+    notes: list[str] = []
+    entries = assay_entries(run_dir, request.candidate_id)
+    conditions = _experiment_conditions(entries, request) if request.experiment_id else None
+    every = summarize(entries, request.candidate_id, request.lot_id, include_test_data=False)
+    summaries = [s for s in every if s.product_form is None]  # yield, recovery and purity are not product-form properties
+    left_out = [i for s in every if s.product_form is not None and s.type in _MEASURED_INPUTS.values() for i in s.measurement_ids]
+    if left_out:
+        notes.append(f"Measurements made for a product form are not used: {', '.join(left_out)}")
+    inputs = {name: _measured_input(name, summaries, conditions, notes) for name in _MEASURED_INPUTS}
+
+    released = _times(theoretical.value, inputs["release_efficiency"].mean)
+    recovered = _times(released, inputs["purification_recovery"].mean)
+    peptide_mg = _times(recovered, request.available_mass_mg)
+    ingredient_mg = _over(peptide_mg, inputs["purity"].mean)
+    protein_g = None if request.available_mass_mg is None else request.available_mass_mg / 1000
+    enzyme_g = _times(protein_g, request.enzyme_to_substrate_ratio)
+    protein_cost = _times(protein_g, request.protein_price_per_g)
+    enzyme_cost = _times(enzyme_g, request.enzyme_price_per_g)
+    total = _plus(protein_cost, enzyme_cost, request.processing_cost, request.purification_cost, request.drying_cost)
+    ingredient_g = None if ingredient_mg is None else ingredient_mg / 1000
+    return ProductionResult(
+        request=request,
+        **inputs,
+        theoretical_yield=TheoreticalYield(intact_copies=copies, fraction=theoretical),
+        actual_yield=ActualYield(
+            released_fraction=_figure(released, "MEASURED"),
+            recovered_fraction=_figure(recovered, "MEASURED"),
+            peptide_mass_mg=_figure(peptide_mg, "MEASURED"),
+            ingredient_mass_mg=_figure(ingredient_mg, "MEASURED"),
+        ),
+        cost=ProductionCost(
+            protein=_figure(protein_cost, None),
+            enzyme_mass_g=_figure(enzyme_g, None),
+            enzyme=_figure(enzyme_cost, None),
+            total=_figure(total, None),
+            per_mg_peptide=_figure(_over(total, peptide_mg), "MEASURED"),
+            per_g_ingredient=_figure(_over(total, ingredient_g), "MEASURED"),
+        ),
+        notes=notes,
     )

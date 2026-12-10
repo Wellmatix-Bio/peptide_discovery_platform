@@ -20,7 +20,7 @@ from common import storage
 from food.pipeline.run_config import FoodRunConfig
 from food.b_digestion.proteases import list_proteases
 from food.b_digestion.settings import DEFAULT_SETTINGS
-from food.shared.entities import FoodRun
+from food.shared.module_entities import FoodRun
 from food.shared.run_store import read_protein_qc_issues, read_proteins, write_digestion_settings, write_protein_qc_issues, write_proteases, write_proteins, write_run
 
 log = logging.getLogger("worker_food")
@@ -66,11 +66,11 @@ def ranking_rules() -> dict:
 
 
 def write_ranking_report(runner, run_dir: str) -> None:
-    """What the ranking stage knows beyond the ranked candidates (gate, run facts, reference controls), saved for the results route."""
+    """What the ranking stage knows beyond the ranked candidates (gate, run facts), saved for the results route."""
     stage = next((s for s in runner.candidate_stages if s.name == "s07_food_ranking_decision"), None)
     if stage is not None:
         storage.write_text(storage.join(run_dir, "ranking_report.json"), json.dumps(
-            {"gate": stage.gate, "facts": stage.facts, "controls": stage.controls, "digestion_warnings": getattr(stage, "digestion_warnings", []), "rules": ranking_rules()}, default=str))
+            {"gate": stage.gate, "facts": stage.facts, "digestion_warnings": getattr(stage, "digestion_warnings", []), "rules": ranking_rules()}, default=str))
 
 
 def write_provenance_check(candidates, proteins, run_dir: str) -> list[dict]:

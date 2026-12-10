@@ -1,7 +1,7 @@
 """The ported food screening and ranking code against the Phase 1 outputs it came from (tests/fixtures/food/phase1).
 
 The fixtures are real Phase 1 results: a sample of `screening_stage_a.csv`, the 400-peptide scored pool, the 25 ranked peptides, the
-biology shortlist and the reference controls. The code is run on the same inputs and must give the same answers.
+biology shortlist. The code is run on the same inputs and must give the same answers.
 """
 
 from __future__ import annotations
@@ -93,12 +93,6 @@ def test_digestion_support_matches_phase_1():
         assert float(row["digestion_support"]) == pytest.approx(screening.digestion_support(row), abs=1e-9)
 
 
-def test_prior_art_alerts_match_phase_1():
-    prior = checks.PriorArt(load_evidence())
-    for row in (r for r in STAGE_A if not r["exclusion"]):
-        assert prior.alert(row["sequence"]) == row["prior_art_alert"], row["sequence"]
-
-
 # ---------------------------------------------------------------- ranking
 POOL = read("screening_scored.csv")
 RANKED = read("ranked_candidates.csv")
@@ -133,7 +127,7 @@ def test_the_rationale_keeps_phase_1_wording_apart_from_the_evidence_sentences()
 
     def kept(text):
         bits = [b.split("; ", 1)[-1] if b.startswith("evidence gate:") else b for b in split_outside_brackets(text)]
-        return [b for b in bits if b.startswith(("Pareto front", "near pool-best", "weak on", "applicability:", "prior-art alert", "liabilities"))]
+        return [b for b in bits if b.startswith(("Pareto front", "near pool-best", "weak on", "applicability:", "liabilities"))]
 
     pool = numeric(POOL)
     objs = RUN["objectives_used"]
@@ -154,7 +148,7 @@ def test_dominator_counts_and_fronts_agree_on_a_small_case():
     assert ranking.dominator_counts(X).tolist() == [0, 1, 1, 1]
 
 
-# ---------------------------------------------------------------- shortlist and controls
+# ---------------------------------------------------------------- shortlist
 EVIDENCE_TYPE_OF_MATCH = {"exact": "EXACT_SEQUENCE", "contains": "CONTAINS_REFERENCE", "near": "SEQUENCE_SIMILARITY", "none": "NO_EVIDENCE"}
 
 
@@ -171,12 +165,6 @@ def test_the_biology_shortlist_rule_changed_on_purpose_so_it_no_longer_equals_ph
     reasons = {d["peptide_id"]: d for d in shortlist.shortlist_decisions(rows)}  # a peptide the rule left off has a stated reason
     assert all(d["reason"] for d in reasons.values()) and {g["peptide_id"] for g in got} == {i for i, d in reasons.items() if d["shortlisted"]}
     assert not any(d["reason"].startswith("not eligible") for d in reasons.values())  # evidence is no condition
-
-
-def test_the_reference_controls_match_phase_1():
-    got = shortlist.reference_controls()
-    want = read("reference_controls.csv")
-    assert [(g["role"], g["sequence"]) for g in got] == [(w["role"], w["sequence"]) for w in want]
 
 
 # ---------------------------------------------------------------- checks that changed on purpose

@@ -1,7 +1,7 @@
 """Read-side counterpart to `BoundaryWriter` for food candidates; the shared loader builds the base `Candidate` and would drop the food fields.
 
 What a saved candidate leaves out is put back from the run's files: the protein facts from `proteins.jsonl` (food/shared/protein_facts.py), what can be worked out from the run's proteins and
-digestion settings (food/shared/derived.py), and the model predictions and evidence match from the entity files (food/shared/run_store.py).
+digestion settings (food/shared/derived.py), and the model predictions from the entity files (food/shared/run_store.py).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ SNAPSHOT_FILES = {"s05_food_screening": "food_screening_stage"}  # the file a st
 
 
 class FoodBoundaryWriter(BoundaryWriter):
-    """Saves each stage's candidates, with their model predictions and evidence match in the run's entity files instead of repeated inside every candidate, and without what can be worked out.
+    """Saves each stage's candidates, with their model predictions in the run's entity files instead of repeated inside every candidate, and without what can be worked out.
     The ranking stage's candidates are the run's final peptides: `peptides.jsonl` (with their ranking inline) and `peptide_origins.jsonl`; every other stage writes its snapshot under `candidates/`."""
 
     def write(

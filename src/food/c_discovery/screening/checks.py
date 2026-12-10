@@ -1,23 +1,15 @@
-"""Checks that report next to the objectives instead of inside them: applicability, prior-art alerts, parent allergen flag."""
+"""Checks that report next to the objectives instead of inside them: applicability, parent allergen flag."""
 from __future__ import annotations
 
 import numpy as np
 
 from .. import settings
-from ..evidence import EvidenceLookup
 from .model_registry import APPLICABILITY_ORDER
 
 _NAME = {v: k for k, v in APPLICABILITY_ORDER.items()}
 
 
 # ------------------------------------------------------------------ applicability
-def evidence_applicability(c: dict) -> str:
-    """Is the peptide close enough to the labelled evidence for the lookup to say anything?"""
-    if c.get("evidence_match") in ("exact", "contains", "near"):
-        return "in_domain"
-    return "limited" if c.get("evidence_similarity", 0.0) >= settings.LIMITED_SIMILARITY else "out_of_domain"
-
-
 def stability_applicability(c: dict) -> str:
     """Protease rules: not_run when no rule was applied; otherwise limited, because a rule site is a hypothesis (no abundance, kinetics or exposure)."""
     gut = c.get("uncut_bond_fraction", np.nan)
@@ -56,24 +48,6 @@ def worst(parts: list[str]) -> str:
     """Worst applicability across the dimensions that ran. Never averaged."""
     ranked = [APPLICABILITY_ORDER[p] for p in parts if p in APPLICABILITY_ORDER]
     return _NAME[max(ranked)] if ranked else "not_run"
-
-
-# ------------------------------------------------------------------ prior-art alerts (not a legal freedom-to-operate opinion)
-class PriorArt:
-    """Flags a candidate that is exact, contained in, or close to a peptide whose evidence comes from a patent."""
-
-    def __init__(self, evidence: list[dict]):
-        pat = [e for e in evidence if any(t.strip().startswith(settings.PATENT_PREFIXES) for t in e["study"].replace("/", ";").split(";"))]
-        self.n = len(pat)
-        self.lookup = EvidenceLookup(pat) if pat else None
-
-    def alert(self, seq: str) -> str:
-        if not self.lookup:
-            return ""
-        r = self.lookup.lookup(seq)
-        if r["evidence_match"] == "none":
-            return ""
-        return f"{r['evidence_match']} match to patent-sourced peptide {r['evidence_peptide']} ({r['evidence_study']})"
 
 
 # ------------------------------------------------------------------ parent allergen flag

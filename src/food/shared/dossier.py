@@ -1,6 +1,6 @@
-"""Dossier and experiment sheet of a food run, for the biology review (spec gate G2: 5-10 dossiers, assay plan and controls).
+"""Dossier and experiment sheet of a food run, for the biology review (spec gate G2: 5-10 dossiers, assay plan).
 
-Built only from what the run saved: the ranked candidates (`peptides.jsonl` and `peptide_origins.jsonl`), the reference controls (`ranking_report.json`) and the biology lead's saved
+Built only from what the run saved: the ranked candidates (`peptides.jsonl` and `peptide_origins.jsonl`), and the biology lead's saved
 decisions (`review/decisions.jsonl`). Nothing is estimated or filled in here. Every value the biology lead has to choose (endpoint, concentrations, time, cell line, replicates,
 vehicle, viability control) is left empty.
 
@@ -52,15 +52,6 @@ NOT_ESTABLISHED = [
     "Claims: an in-vitro GLP-1 result does not support consumer claims or systemic efficacy.",
 ]
 
-#: How a candidate relates to an evidence peptide. These are sequence relationships, not proof of biological activity.
-EVIDENCE_TYPE_MEANING = {
-    "EXACT_SEQUENCE": "The sequence is the same as the evidence peptide.",
-    "CONTAINS_REFERENCE": "The sequence contains the whole evidence peptide (4 residues or more).",
-    "CONTAINED_IN_REFERENCE": "The sequence is a subsequence of the evidence peptide.",
-    "SEQUENCE_SIMILARITY": "The alignment score reaches the similarity cut-off, with no exact or containment match.",
-    "NO_EVIDENCE": "No evidence peptide qualifies. This means no data, not inactive.",
-}
-EVIDENCE_NOTE = "A sequence relationship, not proof of GLP-1 activity."
 GLP1_GATE_RULE = "The GLP-1 gate passes a peptide the GLP-1 activity model calls active (its own label at 0.5) and applies to. That model is not validated: its output is a prediction from sequence, not measured evidence."
 
 #: What `uncut_bond_fraction` is and is not; shown wherever the value is shown.
@@ -137,7 +128,7 @@ class FoodDossier(BaseModel):
     properties: dict = Field(default_factory=dict)
     digestion: dict = Field(default_factory=dict, description="Whether it is predicted or observed, and whether it is a final or an intermediate digestion product.")
     provenance: dict = Field(default_factory=dict, description="Parents, digestion path, clusters, and the template and guide of a designed peptide.")
-    evidence: dict = Field(default_factory=dict, description="The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the GLP-1 gate.")
+    checks: dict = Field(default_factory=dict, description="The GLP-1 gate and the digestion support.")
     safety_screening: dict = Field(default_factory=dict, description="Predicted IgE binding as its own risk, the other safety models, sequence liabilities, missing predictions and applicability limits.")
     screening: dict = Field(default_factory=dict, description="Per model: score, label, applicability, detail; the safety and developability objectives and their basis.")
     gut_stability: dict = Field(default_factory=dict)
@@ -147,7 +138,6 @@ class FoodDossier(BaseModel):
     comparison_materials: dict = Field(default_factory=dict, description="Parent proteins and reference peptides to compare with.")
     limitations: str = ""
     not_established: list[str] = Field(default_factory=lambda: list(NOT_ESTABLISHED))
-    controls: list[dict] = Field(default_factory=list, description="Reference positive and negative controls proposed by rule.")
     assay_plan: dict = Field(default_factory=dict)
     review: dict = Field(default_factory=dict, description="The biology lead's decision and reason; empty until they decide.")
 
@@ -162,21 +152,7 @@ def pepsin_reachable_bonds(length: int) -> int:
     return max(length - 4, 0)
 
 
-def _evidence_block(source: dict, prefix: str, applies_to: str) -> dict | None:
-    """One evidence record: its type, what it applies to and where it comes from. `prefix` is "" for the candidate and "template_" for a designed peptide's template."""
-    kind = source.get(f"{prefix}evidence_type")
-    if kind is None:
-        return None
-    found = kind != "NO_EVIDENCE"
-    def get(key):
-        return (source.get(f"{prefix}{key}") or None) if found else None
-    return {"applies_to": applies_to, "evidence_type": kind, "meaning": EVIDENCE_TYPE_MEANING.get(kind, ""), "note": EVIDENCE_NOTE,
-            "evidence_peptide": get("evidence_peptide"), "reported_effect": get("evidence_direction"), "similarity": source.get(f"{prefix}evidence_similarity"),
-            "source": {"study": get("evidence_study"), "assay": get("evidence_assay"), "evidence_tier": get("evidence_tier"), "food_derivation": get("evidence_food_derivation")},
-            "alignment": source.get(f"{prefix}evidence_alignment") if found else None}
-
-
-def _comparison_materials(candidate: dict, screening: dict, generation: dict, controls: list[dict]) -> dict:
+def _comparison_materials(candidate: dict, screening: dict, generation: dict) -> dict:
     """What to compare the candidate with, all identified from the run: the parent proteins and reference peptides."""
     parents = candidate.get("parents") or []
     proteins: dict[str, dict] = {}
@@ -188,12 +164,6 @@ def _comparison_materials(candidate: dict, screening: dict, generation: dict, co
         references.append({"role": "template fragment", "sequence": generation["template_sequence"], "source": "the digestion fragment this design was edited from"})
     if generation.get("guide_peptide"):
         references.append({"role": "reference peptide the design was steered toward", "sequence": generation["guide_peptide"], "source": generation.get("guide_study") or None})
-    if screening.get("evidence_peptide") and screening.get("evidence_type") != "NO_EVIDENCE":
-        references.append({"role": f"closest evidence peptide ({screening.get('evidence_type')})", "sequence": screening["evidence_peptide"], "source": screening.get("evidence_study") or None})
-    for label, key, sim_key in (("nearest positive peptide", "nearest_positive", "nearest_positive_sim"), ("nearest negative peptide", "nearest_negative", "nearest_negative_sim")):
-        if screening.get(key):
-            references.append({"role": label, "sequence": screening[key], "similarity": screening.get(sim_key)})
-    references += [{"role": c.get("role"), "sequence": c.get("sequence"), "source": c.get("study") or None} for c in controls]
     return {"parent_proteins": list(proteins.values()), "reference_peptides": references}
 
 
@@ -239,9 +209,8 @@ def _chemistry(candidate: dict, screening: dict) -> dict:
             "protease_susceptibility": "Predicted separately: see the cleavage by gut proteases."}
 
 
-def build_dossier(candidate: dict, controls: list[dict] | None = None, review: dict | None = None, run_summary: dict | None = None) -> FoodDossier:
+def build_dossier(candidate: dict, review: dict | None = None, run_summary: dict | None = None) -> FoodDossier:
     """`candidate` is one row of the ranked-candidates file; `review` is the biology lead's current decision on it, if any."""
-    controls = controls or []
     preds = candidate.get("predictions") or {}
     screening, ranking, cleavage, generation = preds.get("screening") or {}, preds.get("ranking") or {}, preds.get("cleavage") or {}, preds.get("generation") or {}
     models = preds.get("models") or {}
@@ -261,12 +230,8 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
                  "product_type_meaning": ("Not a digestion product: it was designed." if designed else
                                           "Final product: no enzyme of the pathway can cut inside it any more." if kind == "FINAL_PRODUCT" else
                                           "Intermediate product: an enzyme of the pathway could still cut inside it." if kind == "INTERMEDIATE_PRODUCT" else "Not recorded.")}
-    evidence = {"candidate": _evidence_block(both, "", "CANDIDATE"), "template": _evidence_block(both, "template_", "TEMPLATE") if designed else None,
-                "gate": {"passed": ranking.get("glp1_gate_passed"), "rule": GLP1_GATE_RULE},
-                "nearest_positive": _pick({"sequence": screening.get("nearest_positive"), "similarity": screening.get("nearest_positive_sim")}, ["sequence", "similarity"]) or None,
-                "nearest_negative": _pick({"sequence": screening.get("nearest_negative"), "similarity": screening.get("nearest_negative_sim")}, ["sequence", "similarity"]) or None,
-                "prior_art_alert": screening.get("prior_art_alert") or None, "digestion_support": screening.get("digestion_support"),
-                "designed_peptide_rule": ("The designed sequence is looked up as itself. Its template's evidence is shown, never transferred to it." if designed else None)}
+    checks = {"gate": {"passed": ranking.get("glp1_gate_passed"), "rule": GLP1_GATE_RULE},
+              "digestion_support": screening.get("digestion_support")}
     routes = [p["digestion_detail"] for p in candidate.get("parents") or [] if p.get("digestion_detail")] if not designed else generation.get("template_digestion") or []
     digestion["routes_of"] = "the template fragment (a designed peptide has no digestion of its own)" if designed else "the peptide"
     seen: set = set()
@@ -299,7 +264,7 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
         summary=ranking.get("rationale", ""), limitations=ranking.get("limitations", ""),
         properties={**_pick(screening, ["length", "net_charge_pH7_4", "isoelectric_point", "gravy", "hydrophobic_fraction", "aromaticity", "liabilities", "n_liabilities"]),
                     **_pick(candidate, ["mono_mass", "avg_mass", "chemistry_notes"])},
-        digestion=digestion, provenance=provenance, evidence=evidence,
+        digestion=digestion, provenance=provenance, checks=checks,
         safety_screening=_safety_screening(models, screening, ranking, candidate["sequence"]), chemistry=_chemistry(candidate, screening), ranking=run_ranking, ranking_summary=run_summary or {},
         screening={"models": models, "model_outputs": model_outputs(models), "score_meaning": {n: MODEL_SCORE_MEANING[n][1] for n in models if n in MODEL_SCORE_MEANING},
                    "developability_meaning": DEVELOPABILITY_MEANING, "predictions_not_run": [n for n in (ranking.get("predictions_not_run") or "").split(";") if n],
@@ -307,7 +272,7 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
                                      "applicability_overall", "applicability_assessed", "applicability_not_assessed", "coverage", "pareto_front", "cluster", "glp1_classifier_status"]),
                    "applicability": {k.removeprefix("applicability_"): v for k, v in ranking.items() if k.startswith("applicability_") and k != "applicability_assessed"
                                      and k != "applicability_not_assessed" and k != "applicability_overall"}},
-        gut_stability=gut, comparison_materials=_comparison_materials(candidate, screening, generation, controls), controls=controls,
+        gut_stability=gut, comparison_materials=_comparison_materials(candidate, screening, generation),
         assay_plan={"primary_endpoint": PRIMARY_ENDPOINT, "material_type": "purified peptide (not intact protein)",
                     "set_by_biology_lead": {name: None for name in ASSAY_DESIGN_FIELDS}},
         review={"decision": decision, "reason": review.get("reason") or None, "reviewer": review.get("reviewer"), "decided_at": review.get("decided_at"),
@@ -316,13 +281,13 @@ def build_dossier(candidate: dict, controls: list[dict] | None = None, review: d
 
 
 SHEET_COLUMNS = ["row_type", "shortlist_position", "rank", "peptide_id", "sequence", "length", "origin_type", "parent_proteins", "food_source", "parent_allergen_flag", "parent_n_terminus", "parent_c_terminus",
-                 "predicted_ige_binding", "oxidation_risks", "evidence_type", "glp1_gate_passed", "evidence_peptide", "evidence_study", "template_evidence_type",
-                 "applicability_overall", "predictions_not_run", "safety_flagged_models", "prior_art_alert",
+                 "predicted_ige_binding", "oxidation_risks", "glp1_gate_passed",
+                 "applicability_overall", "predictions_not_run", "safety_flagged_models",
                  *[f.split(" (")[0] for f in ASSAY_DESIGN_FIELDS], "status", "decision", "reviewer", "comments"]
 
 
-def experiment_sheet(candidates: list[dict], controls: list[dict], reviews: dict[str, dict] | None = None) -> list[dict]:
-    """One row per shortlisted peptide, in shortlist order, then one per reference control. The assay-design cells stay empty; decision, reviewer and comments (the reason) are filled
+def experiment_sheet(candidates: list[dict], reviews: dict[str, dict] | None = None) -> list[dict]:
+    """One row per shortlisted peptide, in shortlist order. The assay-design cells stay empty; decision, reviewer and comments (the reason) are filled
     only from the biology lead's saved decisions."""
     blank = {c: "" for c in SHEET_COLUMNS}
     reviews = reviews or {}
@@ -342,26 +307,19 @@ def experiment_sheet(candidates: list[dict], controls: list[dict], reviews: dict
                      "parent_n_terminus": ";".join(dict.fromkeys(f"{p['protein_id']}:{p.get('protein_n_terminus') or 'not recorded'}" for p in parents)),
                      "parent_c_terminus": ";".join(dict.fromkeys(f"{p['protein_id']}:{p.get('protein_c_terminus') or 'not recorded'}" for p in parents)),
                      "predicted_ige_binding": (models.get("allergenicity") or {}).get("label", "not run"), "oxidation_risks": ";".join(liabilities),
-                     "evidence_type": ranking.get("evidence_type") or screening.get("evidence_type") or "",
                      "glp1_gate_passed": "yes" if ranking.get("glp1_gate_passed") else "no",
-                     "evidence_peptide": ranking.get("evidence_peptide") or screening.get("evidence_peptide") or "", "evidence_study": screening.get("evidence_study", ""),
-                     "template_evidence_type": screening.get("template_evidence_type", ""),
                      "applicability_overall": ranking.get("applicability_overall", ""), "predictions_not_run": ranking.get("predictions_not_run", ""),
-                     "safety_flagged_models": ranking.get("safety_flagged_models", ""), "prior_art_alert": screening.get("prior_art_alert", ""),
+                     "safety_flagged_models": ranking.get("safety_flagged_models", ""),
                      "status": DECIDED_STATUS.get(review.get("decision"), PROPOSED_STATUS), "decision": review.get("decision") or "", "reviewer": review.get("reviewer") or "",
                      "comments": review.get("reason") or ""})
-    for control in controls:
-        rows.append({**blank, "row_type": control["role"], "sequence": control["sequence"], "length": len(control["sequence"]), "origin_type": control.get("origin_type", ""),
-                     "food_source": control.get("food_derivation", ""), "evidence_study": control.get("study", ""), "evidence_type": f"{control.get('n_observations', '')} observations",
-                     "status": control.get("note", "")})
     return rows
 
 
-def experiment_sheet_csv(candidates: list[dict], controls: list[dict], reviews: dict[str, dict] | None = None) -> str:
+def experiment_sheet_csv(candidates: list[dict], reviews: dict[str, dict] | None = None) -> str:
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=SHEET_COLUMNS, lineterminator="\r\n")
     writer.writeheader()
-    writer.writerows(experiment_sheet(candidates, controls, reviews))
+    writer.writerows(experiment_sheet(candidates, reviews))
     return out.getvalue()
 
 
@@ -396,32 +354,16 @@ def _routes_html(routes: list[dict]) -> str:
     return "<table><tr><th>Route</th><th>Stages</th><th>Enzyme cutting at its start</th><th>Enzyme cutting at its end</th><th>Cuts inside</th><th>Product</th></tr>" + rows + "</table>" if routes else "<p>Not recorded.</p>"
 
 
-def _alignment_html(ev: dict) -> str:
-    e = html.escape
-    out = []
-    for label, block in (("Candidate", ev.get("candidate")), ("Template (shown, not transferred)", ev.get("template"))):
-        a = (block or {}).get("alignment")
-        if a:
-            identity = str(a["identical_positions"]) + " of " + str(a["aligned_columns"]) + " aligned positions (" + str(a["identity"]) + ")"
-            out.append("<h3>" + e(label) + ": " + e(a["relationship"]) + "</h3><pre>" + "\n".join(e(a[k]) for k in ("aligned_candidate", "midline", "aligned_reference")) + "</pre>"
-                       + _table([("Candidate length", a["candidate_length"]), ("Reference length", a["reference_length"]), ("Identity", identity), ("Candidate coverage", a["candidate_coverage"]),
-                                 ("Reference coverage", a["reference_coverage"]), ("Aligned candidate residues", str(a["candidate_start"]) + "-" + str(a["candidate_end"])),
-                                 ("Aligned reference residues", str(a["reference_start"]) + "-" + str(a["reference_end"])), ("Alignment score", a["alignment_score"])])
-                       + '<p class="small">A sequence similarity is not experimentally confirmed GLP-1 activity.</p>')
-    return "".join(out) or "<p>No alignment: no evidence peptide qualifies.</p>"
-
-
 def dossier_html(d: FoodDossier) -> str:
     """A readable page for the reviewer. Every value is escaped."""
     e = html.escape
-    prov, ev, safety, gut, cmp_ = d.provenance, d.evidence, d.safety_screening, d.gut_stability, d.comparison_materials
+    prov, ev, safety, gut, cmp_ = d.provenance, d.checks, d.safety_screening, d.gut_stability, d.comparison_materials
     parents = "".join(f"<tr><td>{e(str(p.get('protein_id')))}</td><td>{e(str(p.get('food_source') or ''))}</td><td>{e(str(p.get('allergen_source')))}</td><td>{e(terminus_text(p.get('protein_n_terminus')))}</td><td>{e(terminus_text(p.get('protein_c_terminus')))}</td>"
                       f"<td>{e(str(p.get('start_in_product')))}-{e(str(p.get('end_in_product')))}</td><td>{e(str(p.get('pathway') or ''))}</td>"
                       f"<td>{e(', '.join(p.get('enzymes') or []) if isinstance(p.get('enzymes'), list) else str(p.get('enzymes') or ''))}</td><td>{e(str(p.get('ph')))}</td>"
                       f"<td>{e(str(p.get('digestion_product_type') or ''))}</td></tr>" for p in prov.get("parents", []))
     models = "".join(f"<tr><td>{e(n)}</td><td>{e(str(m.get('score')))}</td><td>{e(str(m.get('label')))}</td><td>{e(str(m.get('applicability')))}</td><td>{e(str(m.get('detail') or ''))}</td></tr>"
                      for n, m in d.screening.get("models", {}).items())
-    controls = "".join(f"<tr><td>{e(c['role'])}</td><td>{e(c['sequence'])}</td><td>{e(str(c.get('study')))}</td><td>{e(str(c.get('assay')))}</td><td>{e(str(c.get('n_observations')))}</td></tr>" for c in d.controls)
     plan = "".join(f"<tr><th>{e(k)}</th><td>to be set by the biology lead</td></tr>" for k in d.assay_plan.get("set_by_biology_lead", {}))
     refs = "".join(f"<tr><td>{e(str(r.get('role')))}</td><td>{e(str(r.get('sequence')))}</td><td>{e(str(r.get('source') or r.get('similarity') or ''))}</td></tr>" for r in cmp_.get("reference_peptides", []))
     review = d.review
@@ -437,17 +379,14 @@ th,td{{border:1px solid #dce4ee;padding:6px 9px;text-align:left;vertical-align:t
 <h2>Where it comes from{" (template parents)" if prov.get("parents_are_template") else ""}</h2>{"<p>This peptide was designed: it does not occur in these proteins as written. They are the proteins of the template fragment it was edited from.</p>" if prov.get("parents_are_template") else ""}<table><tr><th>Protein</th><th>Food source</th><th>Allergen source</th><th>Protein N-terminus</th><th>Protein C-terminus</th><th>Position</th><th>Pathway</th><th>Enzymes</th><th>pH</th><th>Product type</th></tr>{parents}</table>
 {_table([("Parent clusters", ", ".join(prov.get("parent_clusters", []))), ("Any parent an allergen source", prov.get("any_parent_allergen_source")), ("Generation method", prov.get("generation_method"))])}
 {("<h3>Design</h3>" + _table(list(prov["design"].items()))) if prov.get("design") else ""}
-<h2>Evidence</h2><p class="small">{e(ev.get("gate", {}).get("rule", ""))} Gate passed: {e(str(ev.get("gate", {}).get("passed")))}. {e(str(ev.get("designed_peptide_rule") or ""))}</p>
-<h3>For the candidate</h3>{_table(list((ev.get("candidate") or {}).items()))}
-{("<h3>For its template (shown, not transferred)</h3>" + _table(list(ev["template"].items()))) if ev.get("template") else ""}
-{_table([("Nearest positive peptide", ev.get("nearest_positive")), ("Nearest negative peptide", ev.get("nearest_negative")), ("Prior-art alert", ev.get("prior_art_alert")), ("Digestion support", ev.get("digestion_support"))])}
+<h2>GLP-1 gate and checks</h2><p class="small">{e(ev.get("gate", {}).get("rule", ""))} Gate passed: {e(str(ev.get("gate", {}).get("passed")))}.</p>
+{_table([("Digestion support", ev.get("digestion_support"))])}
 <h2>Safety screening</h2><h3>Predicted IgE binding (its own risk)</h3>{_table(list(safety.get("ige_binding", {}).items()))}
 {_table([("Parent allergen flag", safety.get("parent_allergen_flag")), ("Other safety models", safety.get("other_safety_models")), ("Safety score", safety.get("safety_score")),
          ("Sequence liabilities", [x["meaning"] for x in safety.get("sequence_liabilities", [])]), ("Oxidation risks", [x["meaning"] for x in safety.get("oxidation_risks", [])]),
          ("Models not run", ", ".join(safety.get("predictions_not_run", [])) or "none"), ("Models left out of the safety score", safety.get("models_left_out_of_the_safety_score")),
          ("Applicability limits", safety.get("applicability_limits")), ("Rule", safety.get("rule"))])}
 <h2>Digestion detail</h2><p class="small">{e(str(d.digestion.get("routes_meaning") or ""))}</p>{_routes_html(d.digestion.get("routes") or [])}
-<h2>Evidence alignment</h2>{_alignment_html(ev)}
 <h2>Ranking</h2>{_table([(k, v) for k, v in d.ranking.items() if k != "objectives"])}{_table([(o["name"], o["value"]) for o in d.ranking.get("objectives") or []])}
 <h2>Chemistry</h2>{_table(list(d.chemistry.items()))}
 <h2>Screening models</h2><table><tr><th>Model</th><th>Ranking value (0-1; higher is the favourable outcome of that model; the model's own output is under "model outputs")</th><th>Label</th><th>Applicability</th><th>Detail</th></tr>{models}</table>
@@ -458,7 +397,6 @@ th,td{{border:1px solid #dce4ee;padding:6px 9px;text-align:left;vertical-align:t
 <table><tr><th>Reference peptide</th><th>Sequence</th><th>Source or similarity</th></tr>{refs}</table>
 <h2>Limitations</h2><p>{e(d.limitations)}</p>
 <h2>Not established</h2><ul>{"".join(f"<li>{e(s)}</li>" for s in d.not_established)}</ul>
-<h2>Reference controls (proposed by rule)</h2><table><tr><th>Role</th><th>Sequence</th><th>Study</th><th>Assay</th><th>Observations</th></tr>{controls}</table>
 <h2>Assay plan</h2><p>Primary endpoint: {e(d.assay_plan.get("primary_endpoint", ""))}. Material: {e(d.assay_plan.get("material_type", ""))}.</p><table>{plan}</table>
 <h2>Review</h2><table><tr><th>Decision</th><td>{e(str(review.get("decision") or "approve / hold / reject: not decided"))}</td></tr><tr><th>Reason</th><td>{e(str(review.get("reason") or ""))}</td></tr>
 <tr><th>Reviewer</th><td>{e(str(review.get("reviewer") or ""))}</td></tr><tr><th>Decided at</th><td>{e(str(review.get("decided_at") or ""))}</td></tr></table>

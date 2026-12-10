@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from food.b_digestion.proteases import list_proteases  # noqa: E402
 from food.shared import run_store  # noqa: E402
 from food.shared.candidate import FoodPeptideCandidate, ParentOrigin  # noqa: E402
-from food.shared.entities import FoodRun, Protein, ProteinQCIssue, Reviewer  # noqa: E402
+from food.shared.module_entities import FoodRun, Protein, ProteinQCIssue, Reviewer  # noqa: E402
 from food.shared.io import FoodBoundaryWriter, load_food_candidates_jsonl, load_ranked_candidates  # noqa: E402
 
 
@@ -20,13 +20,6 @@ def predictions(rank: int | None = None) -> dict:
         "generation": {"template_sequence": "AAKG"},
         "screening": {
             "length": 3,
-            "evidence_type": "SEQUENCE_SIMILARITY",
-            "evidence_peptide": "AAKG",
-            "evidence_similarity": 0.9,
-            "evidence_applies_to": "CANDIDATE",
-            "nearest_positive": "AAKG",
-            "template_evidence_type": "NO_EVIDENCE",
-            "prior_art_alert": "",
         },
         "models": {
             "solubility": {
@@ -75,12 +68,12 @@ def candidate(cid="PEP-000000000001", rank=1) -> FoodPeptideCandidate:
 
 
 def test_a_candidates_stage_blocks_split_into_entities_and_the_rest():
-    models, evidence = run_store.entities_of("PEP-000000000001", predictions(1))
-    assert {m.model for m in models} == {"solubility", "bitterness"} and evidence.evidence_type == "SEQUENCE_SIMILARITY"
+    models = run_store.entities_of("PEP-000000000001", predictions(1))
+    assert {m.model for m in models} == {"solubility", "bitterness"}
     rest = run_store.stripped(predictions(1))
     assert set(rest) == {"generation", "screening", "cleavage", "ranking"} and rest["ranking"]["rank"] == 1 and set(  # the ranking stays on the peptide
         rest["screening"]
-    ) == {"length", "prior_art_alert"}
+    ) == {"length"}
 
 
 def test_saved_entities_put_the_stage_blocks_back_exactly(tmp_path):
@@ -114,14 +107,12 @@ def test_restoring_keeps_a_block_the_candidate_already_carries(tmp_path):
         "PEP-000000000001": {
             "models": {"solubility": {"score": 0.1}},
             "ranking": {"rank": 9},
-            "screening": {"evidence_type": "OLD"},
         }
     }  # saved before the entity files existed
     run_store.restore_entities(str(tmp_path), old_run)
     assert (
         old_run["PEP-000000000001"]["models"]["solubility"] == {"score": 0.1}
         and old_run["PEP-000000000001"]["ranking"] == {"rank": 9}
-        and old_run["PEP-000000000001"]["screening"]["evidence_type"] == "OLD"
     )
     assert "bitterness" in old_run["PEP-000000000001"]["models"]  # what it lacked is filled in
 
@@ -136,7 +127,7 @@ def test_the_food_writer_saves_candidates_without_the_entity_blocks_and_the_load
             encoding="utf-8"
         )
     )
-    assert "models" not in saved["predictions"] and "evidence_type" not in saved["predictions"]["screening"]
+    assert "models" not in saved["predictions"]
     assert not (tmp_path / "candidates" / "s05_food_screening.jsonl").exists()
     (back,) = load_food_candidates_jsonl(
         str(tmp_path / "candidates" / "food_screening_stage.jsonl")

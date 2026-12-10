@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from common.io import BoundaryWriter  # noqa: E402
 from food.shared.io import load_food_candidates_jsonl  # noqa: E402
-from food.shared.entities import Protein  # noqa: E402
+from food.shared.module_entities import Protein  # noqa: E402
 from food.shared.protein_facts import (
     load_protein_facts,
     restore_parent_facts,

@@ -22,7 +22,7 @@ from food.pipeline.stages.digestion import FoodDigestion  # noqa: E402
 from food.c_discovery.generation import settings as S  # noqa: E402
 from food.pipeline.stages.generation import FoodGeneration  # noqa: E402
 from food.pipeline.stages.gut_stability import FoodGutStability  # noqa: E402
-from food.shared.entities import Protein as ProteinEntity  # noqa: E402
+from food.shared.module_entities import Protein as ProteinEntity  # noqa: E402
 from food.shared.io import load_food_candidates_jsonl, load_ranked_candidates  # noqa: E402
 from food.shared.run_store import write_proteins  # noqa: E402
 from food.a_proteins.fasta import read_fasta  # noqa: E402
@@ -212,7 +212,7 @@ def test_the_run_is_repeatable(run, tmp_path_factory):
     assert [c.sequence for c in again] == [c.sequence for c in out]
 
 
-def test_the_ranked_peptides_carry_their_digestion_detail_alignment_and_mass_and_the_digestion_agrees_with_a_new_simulation(
+def test_the_ranked_peptides_carry_their_digestion_detail_and_mass_and_the_digestion_agrees_with_a_new_simulation(
     run,
 ):
     from food.b_digestion import masses
@@ -235,13 +235,6 @@ def test_the_ranked_peptides_carry_their_digestion_detail_alignment_and_mass_and
         for c in designed
     )
     for c in back:
-        screening = c.predictions["screening"]
-        if screening["evidence_peptide"]:
-            assert (
-                screening["evidence_alignment"]["candidate"] == c.sequence
-                and screening["evidence_alignment"]["reference"]
-                == screening["evidence_peptide"]
-            )
         if c.origin_type == "SYNTHETIC_DESIGN":
             assert c.predictions["generation"]["template_digestion"]
         else:

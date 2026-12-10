@@ -1,327 +1,71 @@
 {
   "components": {
     "schemas": {
-      "AssayResult": {
+      "ActualYield": {
         "additionalProperties": false,
-        "description": "One assay result as stored under its peptide in the run's candidates file.",
+        "description": "The theoretical yield taken through the measured release, recovery and purity.",
         "properties": {
-          "assay_interference_status": {
-            "anyOf": [
-              {
-                "enum": [
-                  "None detected",
-                  "Detected",
-                  "Not tested"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Whether the material interferes with the assay readout.",
-            "title": "Assay Interference Status"
+          "ingredient_mass_mg": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "Peptide mass / purity."
           },
-          "biological_replicates": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Distinct biological replicates among the raw GLP-1 measurements; None without them.",
-            "title": "Biological Replicates"
+          "peptide_mass_mg": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "Recovered fraction x available mass."
           },
-          "cell_model": {
-            "minLength": 1,
-            "title": "Cell Model",
-            "type": "string"
+          "recovered_fraction": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "Released fraction x purification recovery."
           },
-          "concentration": {
-            "minimum": 0.0,
-            "title": "Concentration",
-            "type": "number"
-          },
-          "endpoint": {
-            "enum": [
-              "Active GLP-1",
-              "Total GLP-1"
-            ],
-            "title": "Endpoint",
-            "type": "string"
-          },
-          "experiment_id": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Groups the measurements of one experiment.",
-            "title": "Experiment Id"
-          },
-          "exposure_time": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How long the cells were exposed; with `exposure_time_unit`.",
-            "title": "Exposure Time"
-          },
-          "exposure_time_unit": {
-            "anyOf": [
-              {
-                "enum": [
-                  "min",
-                  "h"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exposure Time Unit"
-          },
-          "glp1": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Raw GLP-1 readings, one entry per technical measurement.",
-            "title": "Glp1"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "identity_confirmed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Whether the tested material was confirmed to be what it is meant to be.",
-            "title": "Identity Confirmed"
-          },
-          "is_test_data": {
-            "title": "Is Test Data",
-            "type": "boolean"
-          },
-          "material": {
-            "const": "Purified peptide",
-            "title": "Material",
-            "type": "string"
-          },
-          "material_batch_id": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The batch of the ingredient that was actually tested.",
-            "title": "Material Batch Id"
-          },
-          "measurement_unit": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Unit of the GLP-1 and control measurements, e.g. pg/mL.",
-            "title": "Measurement Unit"
-          },
-          "negative_control": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The negative reference.",
-            "title": "Negative Control"
-          },
-          "outcome": {
-            "enum": [
-              "Inconclusive",
-              "Positive",
-              "Negative"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "peptide_id": {
-            "title": "Peptide Id",
-            "type": "string"
-          },
-          "positive_control": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Confirms the assay works.",
-            "title": "Positive Control"
-          },
-          "qc": {
-            "enum": [
-              "Pending",
-              "Pass",
-              "Fail"
-            ],
-            "title": "Qc",
-            "type": "string"
-          },
-          "recorded_at": {
-            "title": "Recorded At",
-            "type": "string"
-          },
-          "replicates": {
-            "description": "As entered; derived from the raw GLP-1 measurements (their biological replicates) when they are given.",
-            "minimum": 1.0,
-            "title": "Replicates",
-            "type": "integer"
-          },
-          "technical_measurements": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "integer"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Technical measurements under each biological replicate id of the raw GLP-1 measurements.",
-            "title": "Technical Measurements"
-          },
-          "unit": {
-            "enum": [
-              "\u00b5M",
-              "nM",
-              "mg/mL",
-              "\u00b5g/mL"
-            ],
-            "title": "Unit",
-            "type": "string"
-          },
-          "vehicle_control": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The baseline.",
-            "title": "Vehicle Control"
-          },
-          "viability": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Cell viability readings; a possible cytotoxic effect.",
-            "title": "Viability"
-          },
-          "viability_unit": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Viability Unit"
+          "released_fraction": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "Theoretical yield x release efficiency."
           }
         },
         "required": [
-          "material",
-          "endpoint",
-          "outcome",
-          "concentration",
-          "unit",
-          "cell_model",
-          "replicates",
-          "qc",
-          "is_test_data",
-          "id",
-          "peptide_id",
-          "recorded_at"
+          "released_fraction",
+          "recovered_fraction",
+          "peptide_mass_mg",
+          "ingredient_mass_mg"
         ],
-        "title": "AssayResult",
+        "title": "ActualYield",
         "type": "object"
       },
-      "AssayResultInput": {
+      "AssayContext": {
         "additionalProperties": false,
-        "description": "What the biology team reports about one assay of one peptide (the fields of the dashboard's assay form). It is an observation: it never changes a peptide's rank, its predictions or its evidence class.\n\nThe raw data, controls and the fields after `qc` are optional (not recorded: None), so earlier results stay valid. `replicates` is required only without raw GLP-1 measurements: with them the server\nderives it as the number of biological replicates. `outcome` and `qc` stay as the biology team enters them: no approved acceptance or QC rules exist to derive them.",
+        "description": "Biology fields for glp1_secretion and cell_viability.",
         "properties": {
-          "assay_interference_status": {
+          "baseline_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Value"
+          },
+          "cell_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "examples": [
+              "STC-1"
+            ],
+            "title": "Cell Model"
+          },
+          "glp1_form": {
             "anyOf": [
               {
                 "enum": [
-                  "None detected",
-                  "Detected",
-                  "Not tested"
+                  "active",
+                  "total"
                 ],
                 "type": "string"
               },
@@ -329,43 +73,42 @@
                 "type": "null"
               }
             ],
-            "description": "Whether the material interferes with the assay readout.",
-            "title": "Assay Interference Status"
+            "title": "Glp1 Form"
           },
-          "cell_model": {
-            "minLength": 1,
-            "title": "Cell Model",
-            "type": "string"
-          },
-          "concentration": {
-            "minimum": 0.0,
-            "title": "Concentration",
-            "type": "number"
-          },
-          "endpoint": {
-            "enum": [
-              "Active GLP-1",
-              "Total GLP-1"
-            ],
-            "title": "Endpoint",
-            "type": "string"
-          },
-          "experiment_id": {
+          "normalization": {
             "anyOf": [
               {
-                "minLength": 1,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Groups the measurements of one experiment.",
-            "title": "Experiment Id"
+            "examples": [
+              "fold over vehicle"
+            ],
+            "title": "Normalization"
           },
-          "exposure_time": {
+          "result_call": {
             "anyOf": [
               {
+                "enum": [
+                  "positive",
+                  "negative",
+                  "inconclusive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Call"
+          },
+          "viability_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
                 "minimum": 0.0,
                 "type": "number"
               },
@@ -373,215 +116,30 @@
                 "type": "null"
               }
             ],
-            "description": "How long the cells were exposed; with `exposure_time_unit`.",
-            "title": "Exposure Time"
-          },
-          "exposure_time_unit": {
-            "anyOf": [
-              {
-                "enum": [
-                  "min",
-                  "h"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exposure Time Unit"
-          },
-          "glp1": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Raw GLP-1 readings, one entry per technical measurement.",
-            "title": "Glp1"
-          },
-          "identity_confirmed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Whether the tested material was confirmed to be what it is meant to be.",
-            "title": "Identity Confirmed"
-          },
-          "is_test_data": {
-            "title": "Is Test Data",
-            "type": "boolean"
-          },
-          "material": {
-            "const": "Purified peptide",
-            "title": "Material",
+            "title": "Viability Pct"
+          }
+        },
+        "title": "AssayContext",
+        "type": "object"
+      },
+      "AssayDataEntry": {
+        "additionalProperties": false,
+        "description": "One experiment's results for one peptide, stored under the peptide in the candidates file.",
+        "properties": {
+          "candidate_id": {
+            "minLength": 1,
+            "title": "Candidate Id",
             "type": "string"
           },
-          "material_batch_id": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The batch of the ingredient that was actually tested.",
-            "title": "Material Batch Id"
-          },
-          "measurement_unit": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Unit of the GLP-1 and control measurements, e.g. pg/mL.",
-            "title": "Measurement Unit"
-          },
-          "negative_control": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The negative reference.",
-            "title": "Negative Control"
-          },
-          "outcome": {
-            "enum": [
-              "Inconclusive",
-              "Positive",
-              "Negative"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "positive_control": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Confirms the assay works.",
-            "title": "Positive Control"
-          },
-          "qc": {
-            "enum": [
-              "Pending",
-              "Pass",
-              "Fail"
-            ],
-            "title": "Qc",
-            "type": "string"
-          },
-          "replicates": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Replicates"
-          },
-          "unit": {
-            "enum": [
-              "\u00b5M",
-              "nM",
-              "mg/mL",
-              "\u00b5g/mL"
-            ],
-            "title": "Unit",
-            "type": "string"
-          },
-          "vehicle_control": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The baseline.",
-            "title": "Vehicle Control"
-          },
-          "viability": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Measurement"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Cell viability readings; a possible cytotoxic effect.",
-            "title": "Viability"
-          },
-          "viability_unit": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Viability Unit"
+          "experiment": {
+            "$ref": "#/components/schemas/Experiment"
           }
         },
         "required": [
-          "material",
-          "endpoint",
-          "outcome",
-          "concentration",
-          "unit",
-          "cell_model",
-          "qc",
-          "is_test_data"
+          "candidate_id",
+          "experiment"
         ],
-        "title": "AssayResultInput",
+        "title": "AssayDataEntry",
         "type": "object"
       },
       "BriefFields": {
@@ -1064,6 +622,151 @@
           "max"
         ],
         "title": "ComponentStats",
+        "type": "object"
+      },
+      "Conditions": {
+        "additionalProperties": false,
+        "description": "Test setup. Same candidate, lot, type and conditions means replicates.",
+        "properties": {
+          "concentration": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concentration"
+          },
+          "concentration_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ug/mL",
+                  "mg/mL",
+                  "uM",
+                  "mM"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concentration Unit"
+          },
+          "digestion_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "before",
+                  "after"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digestion State"
+          },
+          "medium": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medium"
+          },
+          "other": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Other",
+            "type": "object"
+          },
+          "ph": {
+            "anyOf": [
+              {
+                "maximum": 14.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ph"
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature C"
+          },
+          "time_h": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Incubation, storage or digestion time in hours.",
+            "title": "Time H"
+          }
+        },
+        "title": "Conditions",
+        "type": "object"
+      },
+      "ControlReading": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "examples": [
+              "forskolin"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "vehicle",
+              "positive",
+              "negative"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "role",
+          "name",
+          "value",
+          "unit"
+        ],
+        "title": "ControlReading",
         "type": "object"
       },
       "CosmeticApplication": {
@@ -2427,27 +2130,133 @@
         "title": "E2ERequest",
         "type": "object"
       },
-      "FoodAssayResultSaved": {
+      "Experiment": {
+        "additionalProperties": false,
+        "description": "One run. Protocol, controls and similar are entered once here.",
         "properties": {
-          "record": {
-            "$ref": "#/components/schemas/AssayResult",
-            "description": "The stored result, with its id and the time the server recorded it."
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/ControlReading"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_test_data": {
+            "default": false,
+            "title": "Is Test Data",
+            "type": "boolean"
+          },
+          "kind": {
+            "default": "other",
+            "enum": [
+              "glp1_assay",
+              "hplc",
+              "lcms",
+              "solubility_test",
+              "stability_test",
+              "digestion_run",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "measurements": {
+            "items": {
+              "$ref": "#/components/schemas/Measurement"
+            },
+            "minItems": 1,
+            "title": "Measurements",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "operator": {
+            "default": "unknown",
+            "title": "Operator",
+            "type": "string"
+          },
+          "performed_at": {
+            "format": "date-time",
+            "title": "Performed At",
+            "type": "string"
+          },
+          "protocol_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Ref"
           }
         },
         "required": [
-          "record"
+          "measurements"
         ],
-        "title": "FoodAssayResultSaved",
+        "title": "Experiment",
         "type": "object"
       },
-      "FoodAssayResultsResponse": {
+      "Figure": {
+        "additionalProperties": false,
+        "description": "One number of the result. value is None (unknown) when an input it needs is None, and basis is None then too. basis is also None for a figure that rests on no experimental or theoretical\nyield figure (a cost from prices alone).",
         "properties": {
-          "assay_results": {
-            "description": "Grouped by peptide, in the order saved within each.",
+          "basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "THEORETICAL",
+                  "MEASURED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "basis"
+        ],
+        "title": "Figure",
+        "type": "object"
+      },
+      "FoodAssayDataResponse": {
+        "properties": {
+          "entries": {
+            "description": "One entry per experiment of a peptide, grouped by peptide, in the order saved.",
             "items": {
-              "$ref": "#/components/schemas/AssayResult"
+              "$ref": "#/components/schemas/AssayDataEntry"
             },
-            "title": "Assay Results",
+            "title": "Entries",
             "type": "array"
           },
           "job_id": {
@@ -2470,7 +2279,56 @@
         "required": [
           "job_id"
         ],
-        "title": "FoodAssayResultsResponse",
+        "title": "FoodAssayDataResponse",
+        "type": "object"
+      },
+      "FoodAssayDataSaved": {
+        "properties": {
+          "experiment": {
+            "$ref": "#/components/schemas/Experiment",
+            "description": "The experiment as stored: with the measurements it already had when the id was in use, and the hash of each measurement's content."
+          }
+        },
+        "required": [
+          "experiment"
+        ],
+        "title": "FoodAssayDataSaved",
+        "type": "object"
+      },
+      "FoodAssaySummaryResponse": {
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "include_test_data": {
+            "title": "Include Test Data",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lot_id": {
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "rows": {
+            "description": "One row per type, unit, set of conditions and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).",
+            "items": {
+              "$ref": "#/components/schemas/MeasurementSummary"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "candidate_id",
+          "lot_id",
+          "include_test_data"
+        ],
+        "title": "FoodAssaySummaryResponse",
         "type": "object"
       },
       "FoodCreateRequest": {
@@ -2612,6 +2470,12 @@
             "title": "Assay Plan",
             "type": "object"
           },
+          "checks": {
+            "additionalProperties": true,
+            "description": "The GLP-1 gate and the digestion support.",
+            "title": "Checks",
+            "type": "object"
+          },
           "chemistry": {
             "additionalProperties": true,
             "description": "Mass and terminal state, the predicted liabilities with their residue positions, and what is not measured. Predicted liabilities, measured chemical stability and protease susceptibility are separate.",
@@ -2624,25 +2488,10 @@
             "title": "Comparison Materials",
             "type": "object"
           },
-          "controls": {
-            "description": "Reference positive and negative controls proposed by rule.",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Controls",
-            "type": "array"
-          },
           "digestion": {
             "additionalProperties": true,
             "description": "Whether it is predicted or observed, and whether it is a final or an intermediate digestion product.",
             "title": "Digestion",
-            "type": "object"
-          },
-          "evidence": {
-            "additionalProperties": true,
-            "description": "The evidence for the candidate and, for a designed peptide, for its template, each with its type and source; the GLP-1 gate.",
-            "title": "Evidence",
             "type": "object"
           },
           "evidence_class": {
@@ -2766,384 +2615,6 @@
         "title": "FoodDossier",
         "type": "object"
       },
-      "FoodFormulationAssessment": {
-        "properties": {
-          "assessment": {
-            "additionalProperties": true,
-            "description": "One entry per calculation (loading, peptide_delivery, tablet, capsule, powder, beverage, powder_solubility, charge, isoelectric_point, oxidation, deamidation), each with a `status` of OK, MISSING_INPUT (with `missing`), INVALID_INPUT (with `error`), and the `status` map of all of them; peptide_delivery is the target peptide delivered per serving (the dose x the purity).",
-            "title": "Assessment",
-            "type": "object"
-          },
-          "peptide_id": {
-            "title": "Peptide Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "peptide_id",
-          "assessment"
-        ],
-        "title": "FoodFormulationAssessment",
-        "type": "object"
-      },
-      "FoodFormulationRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "c_terminus": {
-            "anyOf": [
-              {
-                "enum": [
-                  "FREE",
-                  "AMIDATED",
-                  "METHYL_ESTER"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "C Terminus"
-          },
-          "composition": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Composition"
-          },
-          "dose_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The intended ingredient dose per serving (the mass of the ingredient, not of the peptide in it).",
-            "title": "Dose Mg"
-          },
-          "experimental_assessments": {
-            "description": "Experimental results for the comparison matrix's stability, compatibility and processing rows. Only real data with QC Pass is used; the last one per attribute and format stands.",
-            "items": {
-              "$ref": "#/components/schemas/FormulationExperimentalAssessment"
-            },
-            "title": "Experimental Assessments",
-            "type": "array"
-          },
-          "experimental_measurements": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulationMeasurement"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "formulation_parameters": {
-            "$ref": "#/components/schemas/FormulationParameters"
-          },
-          "material_type": {
-            "anyOf": [
-              {
-                "const": "purified_peptide",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Material Type"
-          },
-          "n_terminus": {
-            "anyOf": [
-              {
-                "enum": [
-                  "FREE",
-                  "ACETYLATED",
-                  "FORMYLATED",
-                  "PYROGLUTAMATE"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Free when omitted; the assessment says so.",
-            "title": "N Terminus"
-          },
-          "purity": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A purified peptide's purity: the fraction (above 0, up to 1) of the ingredient that is the target peptide. The target peptide dose is the ingredient dose x purity.",
-            "title": "Purity"
-          }
-        },
-        "title": "FoodFormulationRequest",
-        "type": "object"
-      },
-      "FoodIngredientAssessment": {
-        "properties": {
-          "aromatic_fraction": {
-            "title": "Aromatic Fraction",
-            "type": "number"
-          },
-          "available_mass_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Available Mass Mg"
-          },
-          "cost": {
-            "additionalProperties": true,
-            "description": "Cost of protein, enzyme, processing, purification and drying, the total, and the cost per g of purified ingredient and per g of recovered peptide; each {value, basis}, null while an input is missing.",
-            "title": "Cost",
-            "type": "object"
-          },
-          "cysteine_count": {
-            "title": "Cysteine Count",
-            "type": "integer"
-          },
-          "gravy": {
-            "description": "Kyte-Doolittle hydrophobicity: the mean over the residues.",
-            "title": "Gravy",
-            "type": "number"
-          },
-          "ingredient_types": {
-            "description": "Intact protein and purified peptide side by side (not ranked): production route, peptide fraction, yield fraction, cost per g of ingredient and of peptide, and the run's assay results for that material.",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Ingredient Types",
-            "type": "array"
-          },
-          "internal_cleavage_sites": {
-            "description": "Every cut inside the peptide by the end of the route: position in the peptide, residue and the enzymes.",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Internal Cleavage Sites",
-            "type": "array"
-          },
-          "length": {
-            "title": "Length",
-            "type": "integer"
-          },
-          "mass_balance": {
-            "additionalProperties": true,
-            "description": "Released, recovered and final ingredient mass (mg) from the selected pathway's theoretical yield and the production inputs; each figure is {value, basis}, value null when unknown. basis: THEORETICAL, ASSUMED, MEASURED or MEASURED_INPUTS (measured inputs on the theoretical yield).",
-            "title": "Mass Balance",
-            "type": "object"
-          },
-          "max_yield_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Of the selected pathway (the one with the highest yield): copies it releases intact x peptide mass / protein mass x available mass; 0 when no pathway releases the peptide intact; null without an available mass.",
-            "title": "Max Yield Mg"
-          },
-          "monoisotopic_mass": {
-            "title": "Monoisotopic Mass",
-            "type": "number"
-          },
-          "mz_plus1": {
-            "title": "Mz Plus1",
-            "type": "number"
-          },
-          "mz_plus2": {
-            "title": "Mz Plus2",
-            "type": "number"
-          },
-          "net_charge_ph7_4": {
-            "title": "Net Charge Ph7 4",
-            "type": "number"
-          },
-          "pathway_yields": {
-            "description": "The yield of each pathway on its own, in the order of the settings: pathway, intact_copies (places where that pathway alone releases the peptide intact), max_yield and yield_fraction.",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Pathway Yields",
-            "type": "array"
-          },
-          "peptide_id": {
-            "title": "Peptide Id",
-            "type": "string"
-          },
-          "production_route": {
-            "additionalProperties": true,
-            "description": "The best release route of the settings: the first intact place of the selected pathway, or when no pathway releases it intact the best verdict (pathway, release stage, residues, the cut on each side, cuts inside, missed cleavages required, verdict).",
-            "title": "Production Route",
-            "type": "object"
-          },
-          "protein_id": {
-            "title": "Protein Id",
-            "type": "string"
-          },
-          "release_verdict": {
-            "description": "intact, needs_missed_cleavages, destroyed_in_later_stage or not_released.",
-            "title": "Release Verdict",
-            "type": "string"
-          },
-          "sequence": {
-            "title": "Sequence",
-            "type": "string"
-          },
-          "status": {
-            "const": "ASSUMPTION",
-            "default": "ASSUMPTION",
-            "description": "Theoretical figures: a prediction until a pilot batch verifies them, never a measurement.",
-            "title": "Status",
-            "type": "string"
-          },
-          "yield_fraction": {
-            "description": "The share of the protein mass that can become the peptide, for the selected pathway and counting only the copies it releases intact.",
-            "title": "Yield Fraction",
-            "type": "number"
-          }
-        },
-        "required": [
-          "peptide_id",
-          "sequence",
-          "protein_id",
-          "available_mass_mg",
-          "max_yield_mg",
-          "yield_fraction",
-          "pathway_yields",
-          "mass_balance",
-          "cost",
-          "ingredient_types",
-          "production_route",
-          "release_verdict",
-          "internal_cleavage_sites",
-          "length",
-          "monoisotopic_mass",
-          "net_charge_ph7_4",
-          "gravy",
-          "aromatic_fraction",
-          "cysteine_count",
-          "mz_plus1",
-          "mz_plus2"
-        ],
-        "title": "FoodIngredientAssessment",
-        "type": "object"
-      },
-      "FoodIngredientRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "available_mass_mg": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Mass of that protein available, in mg. Optional: without it the maximum yield is null and only the yield fraction is given.",
-            "title": "Available Mass Mg"
-          },
-          "max_missed_cleavages": {
-            "anyOf": [
-              {
-                "maximum": 4.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Missed Cleavages"
-          },
-          "pathways": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pathway ids; Module D also offers thermolysin_only, which the digestion module does not have.",
-            "title": "Pathways"
-          },
-          "production": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodProductionInputs"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Release efficiency, recovery, purity and prices for the mass balance, cost and ingredient type comparison."
-          },
-          "proteases": {
-            "anyOf": [
-              {
-                "items": {
-                  "enum": [
-                    "pepsin",
-                    "trypsin",
-                    "chymotrypsin"
-                  ],
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Digestion settings, as for the digestion route; Module D's default pathways when omitted. Not together with pathways.",
-            "title": "Proteases"
-          },
-          "protein_id": {
-            "description": "The protein of the run to make the peptide from: one of the peptide's parents (GET /api/v1/jobs/food/{job_id}/proteins).",
-            "minLength": 1,
-            "title": "Protein Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "protein_id"
-        ],
-        "title": "FoodIngredientRequest",
-        "type": "object"
-      },
       "FoodJobResultsResponse": {
         "properties": {
           "clusters": {
@@ -3151,15 +2622,6 @@
             "description": "How each protein's cluster was assigned: the number of proteins per source (family, sequence or protein_id).",
             "title": "Clusters",
             "type": "object"
-          },
-          "controls": {
-            "description": "Reference positive and negative controls proposed by rule; the biology lead finalizes them.",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Controls",
-            "type": "array"
           },
           "digestion_warnings": {
             "description": "Where the digestion run again disagrees with a recorded origin of a ranked peptide; a warning only, it never fails a run.",
@@ -3260,111 +2722,6 @@
           "status"
         ],
         "title": "FoodJobResultsResponse",
-        "type": "object"
-      },
-      "FoodProductionInputs": {
-        "additionalProperties": false,
-        "description": "Optional production figures. Whatever is left out makes the figures that need it null (unknown).",
-        "properties": {
-          "drying_cost": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Per batch."
-          },
-          "enzyme_price_per_g": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "enzyme_to_substrate_ratio": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "g of enzyme per g of protein."
-          },
-          "processing_cost": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Per batch (the available protein mass)."
-          },
-          "protein_price_per_g": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "purification_cost": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Per batch."
-          },
-          "purification_recovery": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Fraction (0 to 1) of the released peptide that survives purification."
-          },
-          "purity": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Mass fraction (above 0, up to 1) of peptide in the purified ingredient."
-          },
-          "release_efficiency": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FoodQuantity"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Fraction (0 to 1) of the theoretical yield that is released."
-          }
-        },
-        "title": "FoodProductionInputs",
         "type": "object"
       },
       "FoodProteinEdit": {
@@ -3532,31 +2889,6 @@
         "title": "FoodProteinEdit",
         "type": "object"
       },
-      "FoodQuantity": {
-        "additionalProperties": false,
-        "properties": {
-          "basis": {
-            "description": "Whether the number is an assumption or an experimental measurement.",
-            "enum": [
-              "ASSUMED",
-              "MEASURED"
-            ],
-            "title": "Basis",
-            "type": "string"
-          },
-          "value": {
-            "minimum": 0.0,
-            "title": "Value",
-            "type": "number"
-          }
-        },
-        "required": [
-          "value",
-          "basis"
-        ],
-        "title": "FoodQuantity",
-        "type": "object"
-      },
       "FoodRankedPeptide": {
         "properties": {
           "any_parent_allergen_source": {
@@ -3595,12 +2927,6 @@
             "description": "FINAL_PRODUCT or INTERMEDIATE_PRODUCT for a digestion-derived peptide; null for a designed peptide.",
             "title": "Digestion Product Type"
           },
-          "evidence": {
-            "additionalProperties": true,
-            "description": "Evidence for the candidate: evidence_type (EXACT_SEQUENCE, CONTAINS_REFERENCE, CONTAINED_IN_REFERENCE, SEQUENCE_SIMILARITY or NO_EVIDENCE), the evidence peptide and its source, and whether the GLP-1 gate passed; for a designed peptide the template's evidence under template_* keys, never transferred to the candidate.",
-            "title": "Evidence",
-            "type": "object"
-          },
           "evidence_class": {
             "title": "Evidence Class",
             "type": "string"
@@ -3615,6 +2941,18 @@
               }
             ],
             "title": "Glp1 Classifier Status"
+          },
+          "glp1_gate_passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the GLP-1 gate passed: the GLP-1 activity model calls the peptide active, in its scope. The model is a prediction and is not validated.",
+            "title": "Glp1 Gate Passed"
           },
           "id": {
             "title": "Id",
@@ -3721,7 +3059,7 @@
           },
           "scores": {
             "additionalProperties": true,
-            "description": "Objectives the ranking compared: safety (the safety models other than IgE binding), developability, digestion_plausibility, uncut_bond_fraction, evidence, coverage. uncut_bond_fraction does not measure survival in the gut.",
+            "description": "Objectives the ranking compared: safety (the safety models other than IgE binding), developability, digestion_plausibility, uncut_bond_fraction, coverage. uncut_bond_fraction does not measure survival in the gut.",
             "title": "Scores",
             "type": "object"
           },
@@ -3750,7 +3088,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the peptide is on the shortlist or not: left off (a model calls it unfavourable), skipped (same family, a near-duplicate or the designed-peptide limit) or not needed (list full).",
+            "description": "Why the peptide is on the shortlist or not: left off (a model calls it unfavourable), skipped (3 peptides of its parent family are already listed, a near-duplicate or the designed-peptide limit) or not needed (list full).",
             "title": "Shortlist Reason"
           }
         },
@@ -4094,362 +3432,90 @@
         "title": "FoodRunProteinsResponse",
         "type": "object"
       },
-      "FoodValidationApprovalSaved": {
-        "properties": {
-          "record": {
-            "$ref": "#/components/schemas/ValidationApproval",
-            "description": "The stored decision, with its id and the time the server recorded it."
-          }
-        },
-        "required": [
-          "record"
-        ],
-        "title": "FoodValidationApprovalSaved",
-        "type": "object"
-      },
-      "FoodValidationApprovalsResponse": {
-        "properties": {
-          "job_id": {
-            "title": "Job Id",
-            "type": "string"
-          },
-          "peptide_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The peptide the list is limited to; null for every peptide of the run.",
-            "title": "Peptide Id"
-          },
-          "validation_approvals": {
-            "description": "In the order saved.",
-            "items": {
-              "$ref": "#/components/schemas/ValidationApproval"
-            },
-            "title": "Validation Approvals",
-            "type": "array"
-          }
-        },
-        "required": [
-          "job_id"
-        ],
-        "title": "FoodValidationApprovalsResponse",
-        "type": "object"
-      },
-      "FormulationBeverage": {
+      "FormulationRequest": {
         "additionalProperties": false,
+        "description": "Input of Module F's main function.",
         "properties": {
-          "volume_ml": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Volume Ml"
-          }
-        },
-        "title": "FormulationBeverage",
-        "type": "object"
-      },
-      "FormulationCapsule": {
-        "additionalProperties": false,
-        "properties": {
-          "bulk_density_mg_ml": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bulk Density Mg Ml"
-          },
-          "capsule_volume_ml": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Capsule Volume Ml"
-          },
-          "loading_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Loading Pct"
-          }
-        },
-        "title": "FormulationCapsule",
-        "type": "object"
-      },
-      "FormulationExperimentalAssessment": {
-        "additionalProperties": false,
-        "properties": {
-          "attribute": {
-            "enum": [
-              "thermal_stability",
-              "excipient_compatibility",
-              "shelf_life",
-              "moisture_stability",
-              "ph_stability",
-              "processing_compatibility"
-            ],
-            "title": "Attribute",
-            "type": "string"
-          },
-          "format": {
-            "anyOf": [
-              {
-                "enum": [
-                  "Tablet",
-                  "Capsule",
-                  "Powder",
-                  "Drink"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The format it was tested in; absent: it counts for all four.",
-            "title": "Format"
-          },
-          "is_test_data": {
-            "description": "No default, as in Module E: test data is never used.",
-            "title": "Is Test Data",
-            "type": "boolean"
-          },
-          "outcome": {
-            "description": "The result in the user's own words; shown in the comparison matrix as entered.",
+          "candidate_id": {
+            "description": "ID of the peptide candidate.",
             "minLength": 1,
-            "title": "Outcome",
+            "title": "Candidate Id",
             "type": "string"
           },
-          "qc": {
-            "enum": [
-              "Pending",
-              "Pass",
-              "Fail"
+          "lot_id": {
+            "description": "The lot whose measurements fill the matrix.",
+            "minLength": 1,
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "tests_needed": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Qc",
+            "description": "Optional text for the 'test needed' of rows that have no measurement type, by item: dose_per_serving, process, reconstitution, precipitation, swallowability, odor, shelf_life. They stay UNKNOWN.",
+            "title": "Tests Needed"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "lot_id"
+        ],
+        "title": "FormulationRequest",
+        "type": "object"
+      },
+      "FormulationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "forms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Forms",
+            "type": "array"
+          },
+          "lot_id": {
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MatrixRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sequence": {
+            "title": "Sequence",
             "type": "string"
           }
         },
         "required": [
-          "attribute",
-          "outcome",
-          "qc",
-          "is_test_data"
+          "candidate_id",
+          "sequence",
+          "lot_id",
+          "forms",
+          "rows"
         ],
-        "title": "FormulationExperimentalAssessment",
-        "type": "object"
-      },
-      "FormulationMeasurement": {
-        "additionalProperties": false,
-        "properties": {
-          "ph": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ph"
-          },
-          "solubility_mg_per_ml": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A measured solubility; it is used only at exactly the formulation's pH and temperature.",
-            "title": "Solubility Mg Per Ml"
-          },
-          "temperature_c": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Temperature C"
-          }
-        },
-        "title": "FormulationMeasurement",
-        "type": "object"
-      },
-      "FormulationParameters": {
-        "additionalProperties": false,
-        "properties": {
-          "beverage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulationBeverage"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "capsule": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulationCapsule"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "ph": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "pH of the formulation: used for the charge state and the solubility check.",
-            "title": "Ph"
-          },
-          "powder": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulationPowder"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tablet": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulationTablet"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "temperature_c": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Temperature C"
-          }
-        },
-        "title": "FormulationParameters",
-        "type": "object"
-      },
-      "FormulationPowder": {
-        "additionalProperties": false,
-        "properties": {
-          "filler_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Filler Mg"
-          },
-          "flavoring_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Flavoring Mg"
-          },
-          "reconstitution_volume_ml": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reconstitution Volume Ml"
-          },
-          "sweetener_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sweetener Mg"
-          }
-        },
-        "title": "FormulationPowder",
-        "type": "object"
-      },
-      "FormulationTablet": {
-        "additionalProperties": false,
-        "properties": {
-          "max_loading_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Loading Pct"
-          },
-          "total_mass_mg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Mass Mg"
-          }
-        },
-        "title": "FormulationTablet",
+        "title": "FormulationResult",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -5090,39 +4156,635 @@
         "title": "LibrarySummaryResponse",
         "type": "object"
       },
-      "Measurement": {
+      "MatrixRow": {
         "additionalProperties": false,
-        "description": "One raw reading. Technical replicates of the same biological replicate share its `biological_replicate_id`: they are not independent observations.",
+        "description": "One attribute in one form: one group of measurements of the lot (one type, unit, set of conditions and product form), or nothing measured yet.",
         "properties": {
-          "biological_replicate_id": {
-            "minLength": 1,
-            "title": "Biological Replicate Id",
+          "attribute": {
+            "title": "Attribute",
             "type": "string"
           },
-          "technical_replicate_id": {
+          "conditions": {
             "anyOf": [
               {
-                "minLength": 1,
+                "$ref": "#/components/schemas/Conditions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "NONE"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "form": {
+            "enum": [
+              "tablet_capsule",
+              "powder_sachet",
+              "ready_to_drink"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
+          "is_test_data": {
+            "default": false,
+            "description": "True: TEST DATA, not real experimental evidence.",
+            "title": "Is Test Data",
+            "type": "boolean"
+          },
+          "item": {
+            "description": "The measurement type, or one of the items without a type.",
+            "title": "Item",
+            "type": "string"
+          },
+          "measurement_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "n": {
+            "default": 0,
+            "description": "Measurements (replicates) averaged.",
+            "minimum": 0.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "n_lots": {
+            "default": 0,
+            "description": "Lots of the candidate with the same group; the confidence compares their means.",
+            "minimum": 0.0,
+            "title": "N Lots",
+            "type": "integer"
+          },
+          "n_pending": {
+            "default": 0,
+            "description": "Of those, the ones whose QC is still pending.",
+            "minimum": 0.0,
+            "title": "N Pending",
+            "type": "integer"
+          },
+          "predicted_value": {
+            "description": "Left empty in this phase.",
+            "title": "Predicted Value",
+            "type": "null"
+          },
+          "product_form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tablet_capsule",
+                  "powder_sachet",
+                  "ready_to_drink"
+                ],
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Technical Replicate Id"
+            "description": "The form the measurements were made for; None: a property of the peptide itself, counted for every form of the item.",
+            "title": "Product Form"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sample SD; None for a single measurement.",
+            "title": "Sd"
+          },
+          "source": {
+            "enum": [
+              "MEASURED",
+              "UNKNOWN"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_ids": {
+            "description": "The measurement IDs behind the value.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SD / mean; None for a single measurement.",
+            "title": "Spread"
+          },
+          "status": {
+            "enum": [
+              "not_started",
+              "pending_qc",
+              "measured",
+              "flagged"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_needed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The measurement type still to run, the text the caller gave, or 'repeat the measurement' for a flagged row.",
+            "title": "Test Needed"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
           },
           "value": {
-            "minimum": 0.0,
-            "title": "Value",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean of the group's measurements.",
+            "title": "Value"
           }
         },
         "required": [
+          "attribute",
+          "item",
+          "measurement_type",
+          "form",
+          "source",
+          "confidence",
+          "status"
+        ],
+        "title": "MatrixRow",
+        "type": "object"
+      },
+      "MeasuredInput": {
+        "additionalProperties": false,
+        "description": "One experimental input (release efficiency, purification recovery or purity), averaged over the measurements of one group of test conditions.",
+        "properties": {
+          "basis": {
+            "anyOf": [
+              {
+                "const": "MEASURED",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MEASURED when n is at least 1, else None.",
+            "title": "Basis"
+          },
+          "conditions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Conditions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The test conditions of the group that was averaged."
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when no measurement qualifies.",
+            "title": "Mean"
+          },
+          "n": {
+            "description": "Measurements averaged.",
+            "minimum": 0.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sample SD; None for fewer than two measurements.",
+            "title": "Sd"
+          }
+        },
+        "required": [
+          "mean",
+          "sd",
+          "n",
+          "conditions",
+          "basis"
+        ],
+        "title": "MeasuredInput",
+        "type": "object"
+      },
+      "Measurement": {
+        "additionalProperties": false,
+        "description": "One measured value of one peptide lot.\n\nRequired (typed by a person): candidate_id, lot_id, type, value, unit, method.\nEverything else has a default. For glp1_secretion also: conditions.concentration\nwith unit, assay.cell_model and assay.glp1_form.",
+        "properties": {
+          "analysis_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Version"
+          },
+          "assay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssayContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "c_terminus": {
+            "default": "free",
+            "enum": [
+              "free",
+              "amide"
+            ],
+            "title": "C Terminus",
+            "type": "string"
+          },
+          "candidate_id": {
+            "examples": [
+              "PEP-001"
+            ],
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions"
+          },
+          "lot_id": {
+            "description": "Synthesized peptide batch tested.",
+            "examples": [
+              "LOT-001"
+            ],
+            "minLength": 1,
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "material_type": {
+            "const": "peptide",
+            "default": "peptide",
+            "title": "Material Type",
+            "type": "string"
+          },
+          "measurement_id": {
+            "title": "Measurement Id",
+            "type": "string"
+          },
+          "method": {
+            "examples": [
+              "HPLC"
+            ],
+            "minLength": 1,
+            "title": "Method",
+            "type": "string"
+          },
+          "n_replicates": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Replicates"
+          },
+          "n_terminus": {
+            "default": "free",
+            "enum": [
+              "free",
+              "acetyl"
+            ],
+            "title": "N Terminus",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "operator": {
+            "default": "unknown",
+            "title": "Operator",
+            "type": "string"
+          },
+          "performed_at": {
+            "description": "When the test was done.",
+            "format": "date-time",
+            "title": "Performed At",
+            "type": "string"
+          },
+          "product_form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tablet_capsule",
+                  "powder_sachet",
+                  "ready_to_drink"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Product form this value was measured for. Empty = a property of the peptide itself, counts for all forms.",
+            "title": "Product Form"
+          },
+          "protocol_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Ref"
+          },
+          "qc_status": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "passed",
+              "failed"
+            ],
+            "title": "Qc Status",
+            "type": "string"
+          },
+          "raw_data_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Data Ref"
+          },
+          "recorded_at": {
+            "description": "When the record was saved.",
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "measurement_id this record corrects.",
+            "title": "Replaces"
+          },
+          "replicate_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "technical",
+                  "biological"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replicate Kind"
+          },
+          "standard_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard Used"
+          },
+          "type": {
+            "$ref": "#/components/schemas/MeasurementType"
+          },
+          "uncertainty": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertainty"
+          },
+          "unit": {
+            "examples": [
+              "mass_fraction"
+            ],
+            "minLength": 1,
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "examples": [
+              0.91
+            ],
+            "title": "Value",
+            "type": "number"
+          },
+          "version_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filled in by the system on save.",
+            "title": "Version Hash"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "lot_id",
+          "type",
           "value",
-          "biological_replicate_id"
+          "unit",
+          "method"
         ],
         "title": "Measurement",
         "type": "object"
+      },
+      "MeasurementSummary": {
+        "description": "What the usable measurements of one candidate lot add up to for one type, unit and set of conditions. Real and test data are never added together.",
+        "properties": {
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions"
+          },
+          "is_test_data": {
+            "title": "Is Test Data",
+            "type": "boolean"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "measurement_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Measurement Ids",
+            "type": "array"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "n_pending": {
+            "title": "N Pending",
+            "type": "integer"
+          },
+          "product_form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tablet_capsule",
+                  "powder_sachet",
+                  "ready_to_drink"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Form"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd"
+          },
+          "type": {
+            "$ref": "#/components/schemas/MeasurementType"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "unit",
+          "conditions",
+          "product_form",
+          "is_test_data",
+          "mean",
+          "sd",
+          "n",
+          "n_pending",
+          "measurement_ids"
+        ],
+        "title": "MeasurementSummary",
+        "type": "object"
+      },
+      "MeasurementType": {
+        "enum": [
+          "release_efficiency",
+          "purification_recovery",
+          "purity",
+          "observed_mass",
+          "fingerprint_similarity",
+          "contaminant_level",
+          "solubility",
+          "stability",
+          "dissolution_time",
+          "digestion_survival",
+          "bitterness",
+          "content_uniformity",
+          "microbial_count",
+          "glp1_secretion",
+          "cell_viability"
+        ],
+        "title": "MeasurementType",
+        "type": "string"
       },
       "MetabolicBrief": {
         "description": "Stage 1 brief for metabolism / weight control; the single configuration Stages 4, 6, 8 and 11 read.\n\nThe wound fields stay on the base class, empty. Lengths are held to the range the metabolic models cover.",
@@ -5893,6 +5555,231 @@
           "caveat"
         ],
         "title": "ModelManifest",
+        "type": "object"
+      },
+      "ProductionCost": {
+        "additionalProperties": false,
+        "properties": {
+          "enzyme": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "enzyme_mass_g": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "per_g_ingredient": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "per_mg_peptide": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "protein": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Figure"
+          }
+        },
+        "required": [
+          "protein",
+          "enzyme_mass_g",
+          "enzyme",
+          "total",
+          "per_mg_peptide",
+          "per_g_ingredient"
+        ],
+        "title": "ProductionCost",
+        "type": "object"
+      },
+      "ProductionRequest": {
+        "additionalProperties": false,
+        "description": "One peptide candidate made from one protein by one digestion pathway, with the lot whose experimental values are used.",
+        "properties": {
+          "available_mass_mg": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mass of the protein available, in mg.",
+            "title": "Available Mass Mg"
+          },
+          "candidate_id": {
+            "description": "ID of the peptide candidate.",
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "drying_cost": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per batch.",
+            "title": "Drying Cost"
+          },
+          "enzyme_price_per_g": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enzyme Price Per G"
+          },
+          "enzyme_to_substrate_ratio": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Grams of enzyme per gram of protein.",
+            "title": "Enzyme To Substrate Ratio"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The experiment whose test conditions pick the measurements: only measurements of the lot taken under conditions comparable to that experiment's are averaged. None: every experiment of the lot.",
+            "title": "Experiment Id"
+          },
+          "lot_id": {
+            "description": "The lot whose experimental measurements are averaged.",
+            "minLength": 1,
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "max_missed_cleavages": {
+            "description": "Missed cleavages allowed in the digestion; Module B's setting of the same name.",
+            "minimum": 0.0,
+            "title": "Max Missed Cleavages",
+            "type": "integer"
+          },
+          "pathway": {
+            "description": "ID of the digestion pathway that released the peptide; one of the pathways of Module B's settings.",
+            "minLength": 1,
+            "title": "Pathway",
+            "type": "string"
+          },
+          "processing_cost": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per batch.",
+            "title": "Processing Cost"
+          },
+          "protein_id": {
+            "description": "ID of the protein the peptide is made from.",
+            "minLength": 1,
+            "title": "Protein Id",
+            "type": "string"
+          },
+          "protein_price_per_g": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein Price Per G"
+          },
+          "purification_cost": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per batch.",
+            "title": "Purification Cost"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "protein_id",
+          "pathway",
+          "max_missed_cleavages",
+          "lot_id"
+        ],
+        "title": "ProductionRequest",
+        "type": "object"
+      },
+      "ProductionResult": {
+        "additionalProperties": false,
+        "description": "Module D's output for one candidate, one protein, one pathway and one lot.",
+        "properties": {
+          "actual_yield": {
+            "$ref": "#/components/schemas/ActualYield"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/ProductionCost"
+          },
+          "notes": {
+            "description": "Why an input or figure is unknown, when that is not just a missing request value.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "purification_recovery": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "purity": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "release_efficiency": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "request": {
+            "$ref": "#/components/schemas/ProductionRequest"
+          },
+          "theoretical_yield": {
+            "$ref": "#/components/schemas/TheoreticalYield"
+          }
+        },
+        "required": [
+          "request",
+          "release_efficiency",
+          "purification_recovery",
+          "purity",
+          "theoretical_yield",
+          "actual_yield",
+          "cost"
+        ],
+        "title": "ProductionResult",
         "type": "object"
       },
       "RejectionSummary": {
@@ -7610,135 +7497,26 @@
         "title": "Stage9Request",
         "type": "object"
       },
-      "ValidationApproval": {
+      "TheoreticalYield": {
         "additionalProperties": false,
+        "description": "A ceiling from the sequences and the digestion pathway alone, not a forecast.",
         "properties": {
-          "assay_result_ids": {
-            "description": "The stored results of this peptide and material the decision rests on: real data (not test data) with QC Pass.",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Assay Result Ids",
-            "type": "array"
+          "fraction": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "Intact copies x peptide mass / protein mass."
           },
-          "comment": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comment"
-          },
-          "decision": {
-            "enum": [
-              "Approved",
-              "Not approved"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "material": {
-            "const": "Purified peptide",
-            "title": "Material",
-            "type": "string"
-          },
-          "material_batch_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Material Batch Id"
-          },
-          "peptide_id": {
-            "title": "Peptide Id",
-            "type": "string"
-          },
-          "recorded_at": {
-            "title": "Recorded At",
-            "type": "string"
-          },
-          "reviewer": {
-            "minLength": 1,
-            "title": "Reviewer",
-            "type": "string"
+          "intact_copies": {
+            "description": "Copies of the peptide the pathway releases intact within the missed-cleavage limit.",
+            "minimum": 0.0,
+            "title": "Intact Copies",
+            "type": "integer"
           }
         },
         "required": [
-          "material",
-          "decision",
-          "reviewer",
-          "assay_result_ids",
-          "id",
-          "peptide_id",
-          "recorded_at"
+          "intact_copies",
+          "fraction"
         ],
-        "title": "ValidationApproval",
-        "type": "object"
-      },
-      "ValidationApprovalInput": {
-        "additionalProperties": false,
-        "description": "A reviewer's decision on the biological validation of one peptide as one material, grounded in stored assay results. The latest decision for a peptide and material stands; no other module uses it for now.",
-        "properties": {
-          "assay_result_ids": {
-            "description": "The stored results of this peptide and material the decision rests on: real data (not test data) with QC Pass.",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Assay Result Ids",
-            "type": "array"
-          },
-          "comment": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comment"
-          },
-          "decision": {
-            "enum": [
-              "Approved",
-              "Not approved"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "material": {
-            "const": "Purified peptide",
-            "title": "Material",
-            "type": "string"
-          },
-          "reviewer": {
-            "minLength": 1,
-            "title": "Reviewer",
-            "type": "string"
-          }
-        },
-        "required": [
-          "material",
-          "decision",
-          "reviewer",
-          "assay_result_ids"
-        ],
-        "title": "ValidationApprovalInput",
+        "title": "TheoreticalYield",
         "type": "object"
       },
       "ValidationError": {
@@ -8064,10 +7842,10 @@
         "summary": "Create Food Job"
       }
     },
-    "/api/v1/jobs/food/{job_id}/assay-results": {
+    "/api/v1/jobs/food/{job_id}/assay-data": {
       "get": {
-        "description": "The assay results stored for the run, grouped by peptide, or for one peptide when `peptide_id` is given; empty before any is saved.",
-        "operationId": "get_food_assay_results_api_v1_jobs_food__job_id__assay_results_get",
+        "description": "The experiments stored for the run, or for one peptide when `peptide_id` is given; empty before any is saved.",
+        "operationId": "get_food_assay_data_api_v1_jobs_food__job_id__assay_data_get",
         "parameters": [
           {
             "in": "path",
@@ -8100,7 +7878,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FoodAssayResultsResponse"
+                  "$ref": "#/components/schemas/FoodAssayDataResponse"
                 }
               }
             },
@@ -8117,7 +7895,91 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Food Assay Results"
+        "summary": "Get Food Assay Data"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/assay-data-summary": {
+      "get": {
+        "description": "What the usable measurements of one candidate lot add up to: mean, sample standard deviation, count and pending count per type, unit and set of conditions. A measurement with QC failed is left out,\nand so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out; `experiment_id` keeps only the measurements of that experiment.",
+        "operationId": "get_food_assay_data_summary_api_v1_jobs_food__job_id__assay_data_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lot_id",
+            "required": true,
+            "schema": {
+              "title": "Lot Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_test_data",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Test Data",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "experiment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Experiment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodAssaySummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Assay Data Summary"
       }
     },
     "/api/v1/jobs/food/{job_id}/cancel": {
@@ -8160,10 +8022,10 @@
         "summary": "Cancel Food Job"
       }
     },
-    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/assay-results": {
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/assay-data": {
       "post": {
-        "description": "Record one assay result for a ranked peptide of a finished run. It is stored under the peptide's id in the run's `assays.json`, as an observation of its own: it never changes the peptide's\nrank, predictions or evidence class, and the candidate files are not touched. `is_test_data` must be given. 404 when the run is unknown or unfinished, or the peptide is not ranked in it; 409 when the file kept changing while saving.",
-        "operationId": "post_food_assay_result_api_v1_jobs_food__job_id__candidates__peptide_id__assay_results_post",
+        "description": "Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement\nis an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the\nmodel's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;\n409 when the file kept changing while saving.",
+        "operationId": "post_food_assay_data_api_v1_jobs_food__job_id__candidates__peptide_id__assay_data_post",
         "parameters": [
           {
             "in": "path",
@@ -8188,7 +8050,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AssayResultInput"
+                "$ref": "#/components/schemas/Experiment"
               }
             }
           },
@@ -8199,7 +8061,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FoodAssayResultSaved"
+                  "$ref": "#/components/schemas/FoodAssayDataSaved"
                 }
               }
             },
@@ -8216,189 +8078,12 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Post Food Assay Result"
-      }
-    },
-    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/formulation-assessment": {
-      "post": {
-        "description": "Module F for one ranked peptide of a finished run: every formulation calculation the given inputs allow (ingredient loading, tablet and capsule count, powder composition, beverage concentration\nand solubility, charge, isoelectric point, oxidation and deamidation liabilities). Nothing is stored. The server supplies the peptide's sequence and its stored screening predictions; a missing input\nstops only the calculations that need it, and a value F refuses marks only its own section.\n`comparison_matrix` lists tablet, capsule, powder and drink side by side. 404 for an unknown run or peptide.",
-        "operationId": "post_food_formulation_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__formulation_assessment_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "peptide_id",
-            "required": true,
-            "schema": {
-              "title": "Peptide Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FoodFormulationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FoodFormulationAssessment"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Post Food Formulation Assessment"
-      }
-    },
-    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/ingredient-assessment": {
-      "post": {
-        "description": "Module D for one ranked peptide of a finished run, made from one protein of the run: the theoretical yield, the best enzymatic production route and the molecular properties. Every yield figure\nis an assumption until a pilot verifies it. A designed peptide has no enzymatic route (it is in no food protein as written): 422. 404 for an unknown run or peptide; 422 when the protein is not\none of the run's or does not contain the peptide, or for settings the digestion engine refuses.",
-        "operationId": "post_food_ingredient_assessment_api_v1_jobs_food__job_id__candidates__peptide_id__ingredient_assessment_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "peptide_id",
-            "required": true,
-            "schema": {
-              "title": "Peptide Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FoodIngredientRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FoodIngredientAssessment"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Post Food Ingredient Assessment"
-      }
-    },
-    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/validation-approvals": {
-      "post": {
-        "description": "Record a reviewer's biological validation decision (`Approved` or `Not approved`) for a ranked peptide as one material, citing the stored assay results it rests on (real data with QC Pass, of\nthis peptide and material). The latest decision for a peptide, material and batch stands; Module F does not use it. 404 when the run is unknown or\nunfinished or the peptide is not ranked in it; 422 for a cited result that does not qualify; 409 when the file kept changing while saving.",
-        "operationId": "post_food_validation_approval_api_v1_jobs_food__job_id__candidates__peptide_id__validation_approvals_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "peptide_id",
-            "required": true,
-            "schema": {
-              "title": "Peptide Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ValidationApprovalInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FoodValidationApprovalSaved"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Post Food Validation Approval"
+        "summary": "Post Food Assay Data"
       }
     },
     "/api/v1/jobs/food/{job_id}/dossiers/{peptide_id}": {
       "get": {
-        "description": "The review dossier of one ranked peptide: provenance, evidence, screening with applicability, gut stability, limitations, controls and an empty assay plan. `format=html` returns a readable page, `format=pdf` a PDF: an overview page, the shared-information page, then one page for the peptide.",
+        "description": "The review dossier of one ranked peptide: provenance, evidence, screening with applicability, gut stability, limitations and an empty assay plan. `format=html` returns a readable page, `format=pdf` a PDF: an overview page, the shared-information page, then one page for the peptide.",
         "operationId": "get_food_dossier_api_v1_jobs_food__job_id__dossiers__peptide_id__get",
         "parameters": [
           {
@@ -8462,7 +8147,7 @@
     },
     "/api/v1/jobs/food/{job_id}/experiment-sheet": {
       "get": {
-        "description": "CSV for the biology review: the shortlisted peptides in shortlist order, then the reference controls. Assay design, decision, reviewer and comments are left empty.",
+        "description": "CSV for the biology review: the shortlisted peptides in shortlist order. Assay design, decision, reviewer and comments are left empty.",
         "operationId": "get_food_experiment_sheet_api_v1_jobs_food__job_id__experiment_sheet_get",
         "parameters": [
           {
@@ -8496,6 +8181,106 @@
           }
         },
         "summary": "Get Food Experiment Sheet"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/formulation-assessment": {
+      "post": {
+        "description": "Module F for one ranked peptide of a finished run: the formulation matrix of one lot, one row per attribute, form (tablet_capsule, powder_sachet, ready_to_drink) and group of measurements. A row carries the mean, SD and n of the group, the spread (SD / mean; over 25% flags the row), the source (MEASURED or UNKNOWN), the confidence (HIGH: within the limit and two or more lots agree; MEDIUM; LOW; NONE with no data), the test needed and the status (not_started, pending_qc, measured, flagged). A measurement with no product form counts for every form of its attribute. Failed QC is left out and pending QC is counted and shown. Test data is included and marked. Nothing is computed across attributes or forms and there is no score. 404 for an unknown run or peptide.",
+        "operationId": "post_food_formulation_assessment_api_v1_jobs_food__job_id__formulation_assessment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormulationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormulationResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Food Formulation Assessment"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/production-assessment": {
+      "post": {
+        "description": "Module D for one ranked peptide of a finished run, made from one protein of the run by one digestion pathway: the theoretical yield, the actual yield after the release efficiency, purification recovery and purity measured for the lot, and the cost. The measurements are the lot's real ones (no test data, no failed QC, none made for a product form) from the run's assay data; `experiment_id` keeps only those taken under the conditions of that experiment, and when the lot has several sets of conditions and no experiment is given the figure is null with a note. A figure is null when an input it needs is missing. 404 for an unknown run or peptide; 422 for a designed peptide, a protein that is not one of the run's or does not contain the peptide, an unknown pathway or an experiment without measurements for the lot.",
+        "operationId": "post_food_production_assessment_api_v1_jobs_food__job_id__production_assessment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Food Production Assessment"
       }
     },
     "/api/v1/jobs/food/{job_id}/proteins": {
@@ -8540,7 +8325,7 @@
     },
     "/api/v1/jobs/food/{job_id}/results": {
       "get": {
-        "description": "The ranked peptides of a finished food run with their traceability, applicability and limitations, the shortlist and the controls. Empty until the job has succeeded.",
+        "description": "The ranked peptides of a finished food run with their traceability, applicability and limitations, and the shortlist. Empty until the job has succeeded.",
         "operationId": "get_food_job_results_api_v1_jobs_food__job_id__results_get",
         "parameters": [
           {
@@ -8679,7 +8464,7 @@
     },
     "/api/v1/jobs/food/{job_id}/shortlist-dossiers.pdf": {
       "get": {
-        "description": "One PDF for the biology lead: an overview page of the shortlisted peptides, a page with what is the same for every peptide (controls, assay-plan cells, shared limitations), then one page per shortlisted peptide, in shortlist order.",
+        "description": "One PDF for the biology lead: an overview page of the shortlisted peptides, a page with what is the same for every peptide (assay-plan cells, shared limitations), then one page per shortlisted peptide, in shortlist order.",
         "operationId": "get_food_shortlist_dossiers_pdf_api_v1_jobs_food__job_id__shortlist_dossiers_pdf_get",
         "parameters": [
           {
@@ -8753,62 +8538,6 @@
           }
         },
         "summary": "Get Food Job Status"
-      }
-    },
-    "/api/v1/jobs/food/{job_id}/validation-approvals": {
-      "get": {
-        "description": "The biological validation decisions stored for the run, or for one peptide when `peptide_id` is given, in the order saved; empty before any is saved.",
-        "operationId": "get_food_validation_approvals_api_v1_jobs_food__job_id__validation_approvals_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "peptide_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Peptide Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FoodValidationApprovalsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Food Validation Approvals"
       }
     },
     "/api/v1/jobs/immunomodulation/create": {

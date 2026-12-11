@@ -17,12 +17,12 @@ from typing import Annotated, Any, Literal, Union
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from google.api_core.exceptions import (
-    DeadlineExceeded,
-    GatewayTimeout,
+    FailedPrecondition,
     GoogleAPICallError,
-    InternalServerError,
+    InvalidArgument,
     NotFound,
-    ServiceUnavailable,
+    PermissionDenied,
+    Unauthenticated,
 )
 from google.auth.exceptions import GoogleAuthError
 from pydantic import (
@@ -1610,14 +1610,15 @@ def _create_local_food_job(
 
 CLAIM_WAIT_SECONDS = 60  # how long a call looks for a job another call (or its own lost reply) may have created before answering 409
 CREATE_RETRY_WAIT_SECONDS = 3  # between two looks for that job, so Vertex's job list can catch up
-#: Errors after which the job may or may not exist; any other Google error means Vertex refused it.
-_CREATE_UNSURE = (DeadlineExceeded, ServiceUnavailable, InternalServerError, GatewayTimeout)
+# Only explicit provider refusals establish that this create did not start a job.
+_CREATE_REFUSED = (InvalidArgument, FailedPrecondition, PermissionDenied, Unauthenticated)
 
 #: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
 #:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another
 #:   `job <full job name> <fingerprint>`      Vertex made the job; its config may still need publishing
-#:   `rejected <unix seconds> <fingerprint>`  Vertex refused the create, so no job exists and a new reservation may follow
-#: `failed` and `creating <seconds>` with no fingerprint come from earlier versions; they are read like `creating`.
+#:   `refused <unix seconds> <fingerprint>`   a definite refusal; the same request may reserve again
+#: Older versions also wrote `rejected` for unknown outcomes. Like legacy `failed` and
+#: `creating <seconds>` records, these can only be resolved by finding the job.
 #: Nothing, however old, turns `creating` back into permission to create: only a lookup can resolve it.
 
 
@@ -1642,7 +1643,8 @@ def _same_request(claim: list[str], fingerprint: str) -> None:
 def _claim_request(path: str, fingerprint: str) -> bool:
     """True only for the one call that wrote the claim, the sole call allowed to send create_custom_job; False for every other call, whatever the claim's age."""
     claim, version = _read_claim(path)
-    if version is not None and claim[:1] != ["rejected"]:
+    _same_request(claim, fingerprint)
+    if version is not None and (len(claim) != 3 or claim[0] != "refused"):
         return False
     return storage.write_text_if_version(path, f"creating {int(time.time())} {fingerprint}", version)  # atomic on GCS: of two simultaneous claims one gets False
 
@@ -1652,7 +1654,7 @@ def _reject_claim(path: str, fingerprint: str) -> None:
     try:
         claim, version = _read_claim(path)
         if claim[:1] == ["creating"]:
-            storage.write_text_if_version(path, f"rejected {int(time.time())} {fingerprint}", version)
+            storage.write_text_if_version(path, f"refused {int(time.time())} {fingerprint}", version)
     except Exception:
         logging.exception("Could not record the refusal in %s", path)
 
@@ -1699,14 +1701,14 @@ def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: 
     if _claim_request(claim_path, fingerprint):
         try:
             job = client.create_custom_job(parent=parent, custom_job=custom_job, retry=None)  # retry=None: the client must not resend it either
+        except _CREATE_REFUSED:
+            _reject_claim(claim_path, fingerprint)
+            raise
         except GoogleAuthError:
-            _reject_claim(claim_path, fingerprint)  # raised before anything was sent
+            # Preserve the credential error response and keep the claim for reconciliation.
             raise
         except GoogleAPICallError as exc:
-            if not isinstance(exc, _CREATE_UNSURE):
-                _reject_claim(claim_path, fingerprint)
-                raise
-            logging.warning("create_custom_job for %s did not answer: %s", request_id, exc)
+            logging.warning("Outcome of create_custom_job for %s is uncertain: %s", request_id, exc)
         except Exception:
             logging.exception("create_custom_job for %s failed in an unknown way", request_id)
         else:

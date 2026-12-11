@@ -799,8 +799,25 @@ create happens and returns the new job's name -- so the defect was written down 
 expectation. It is rewritten, not deleted: a test that pins a bug is worth keeping as the record
 of what was believed, with the belief corrected.
 
-The remaining window is a read-then-write, so two creates racing inside one instant can still
-both pass. Marked `shortcut:` in the code, with the upgrade named (a GCS precondition write).
+Two creates racing inside one instant used to both pass the existence check, and a reply lost on its
+way back from Vertex let a retry start a second job. Both create routes now work in this order:
+
+1. **Look for the job first.** If `requests/<request_id>/config.json` holds a `run_id`, return that job
+   before any setting, bucket or validation check.
+2. **Claim.** Write `requests/<request_id>/claim` with a GCS precondition write (`creating <unix seconds>`).
+   The claim is a separate object because the worker waits for `config.json` to *not exist*; a marker in
+   that file crashed a worker that started early. The loser of a race polls for up to 60 seconds for the
+   winner's job, then gets 409. A claim marked `failed`, or older than 300 seconds (its owner died),
+   can be taken again.
+3. **Look for a job Vertex already has.** Jobs carry a `request-key` label (SHA-256 of the request_id)
+   next to the cleaned `request-id` label, which is cut to 63 characters and so is not exact. A live job
+   with that key and pipeline is adopted instead of creating another.
+4. **Create, up to 3 tries.** Only on errors that leave it unclear whether Vertex made the job
+   (timeout, 500, 503, gateway timeout), and the job list is searched again before every try and once after
+   the last, so a reply that was only late finds its job. If nothing starts, the claim is set to `failed`.
+
+Still open: Vertex's job list can lag a moment behind a create, so a retry that arrives within about a
+second of a lost reply can still start a second job.
 
 ### The cosmetic form refused requests the API accepts, with no way to fix them
 

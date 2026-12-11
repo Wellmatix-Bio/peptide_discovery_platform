@@ -1,5 +1,6 @@
 # The immunomodulation studio endpoints: the create stub, and status/results/cancel reusing the job machinery.
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ JOB = "projects/123/locations/us-central1/customJobs/456"
 BASE = "/api/v1/jobs/immunomodulation"
 IMAGE = "us-central1-docker.pkg.dev/test/images/worker-immuno:latest"
 STAGING = "gs://test/artifacts/requests/immunomodulation/r1/config.json"
+CLAIM = "gs://test/artifacts/requests/immunomodulation/r1/claim"
 
 
 @pytest.fixture
@@ -32,6 +34,7 @@ def service(monkeypatch):
     from schemas.immuno_config import REQUIRED_WEIGHT_FILES
 
     objects, calls, created = {f"gs://test/models/{f}": "{}" for f in REQUIRED_WEIGHT_FILES}, [], []
+    listed = []  # what Vertex says already exists for the request
     job = SimpleNamespace(name=JOB, state=SimpleNamespace(name="JOB_STATE_RUNNING"), error=SimpleNamespace(message=""))
 
     def create(**kwargs):
@@ -41,14 +44,30 @@ def service(monkeypatch):
     sdk = SimpleNamespace(
         create_custom_job=create,
         get_custom_job=lambda **kw: job,
+        list_custom_jobs=lambda request: listed,
         cancel_custom_job=lambda **kw: calls.append(kw),
     )
     monkeypatch.setattr(api, "job_client", lambda: sdk)
     monkeypatch.setattr(api.storage, "write_text", lambda path, data: objects.__setitem__(path, data))
     monkeypatch.setattr(api.storage, "read_text", lambda path: objects[path])
     monkeypatch.setattr(api.storage, "exists", lambda path: path in objects)
+
+    def read_versioned(path):
+        if path not in objects:
+            raise FileNotFoundError(path)
+        return objects[path], objects[path]  # the text stands in for the version
+
+    def write_if_version(path, data, version):
+        if objects.get(path) != version:
+            return False
+        objects[path] = data
+        return True
+
+    monkeypatch.setattr(api.storage, "read_text_versioned", read_versioned)
+    monkeypatch.setattr(api.storage, "write_text_if_version", write_if_version)
     client = TestClient(api.app)
     client.created = created
+    client.listed = listed
     return client, objects, calls, job
 
 
@@ -85,6 +104,64 @@ def test_a_retry_returns_the_first_job_without_submitting_another(service):
     first = client.post(f"{BASE}/create", json=body).json()
     second = client.post(f"{BASE}/create", json=body)
     assert second.status_code == 202 and second.json()["job_id"] == first["job_id"]
+    assert len(client.created) == 1
+
+
+def test_a_request_still_being_created_is_not_started_twice(service, monkeypatch):
+    client, objects, _, _ = service
+    objects[CLAIM] = f"creating {int(time.time())}"
+    monkeypatch.setattr(api, "CLAIM_WAIT_SECONDS", 0)
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    response = client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]})
+    assert response.status_code == 409 and client.created == []
+
+
+def test_a_failed_config_upload_keeps_the_job_in_the_claim(service, monkeypatch):
+    client, objects, _, _ = service
+
+    def write(path, data):
+        if "/runs/" in path:
+            raise OSError("bucket unavailable")
+        objects[path] = data
+
+    monkeypatch.setattr(api.storage, "write_text", write)
+    assert client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]}).status_code == 502
+    assert objects[CLAIM].startswith(f"job {JOB} ") and STAGING not in objects
+
+
+def test_a_retry_is_answered_before_any_setting_or_bucket_check(service, monkeypatch):
+    client = service[0]
+    body = {"request_id": "r1", "peptides": ["ALPMHIR"]}
+    first = client.post(f"{BASE}/create", json=body).json()
+    monkeypatch.delenv("WORKER_IMMUNO_IMAGE_URI")
+    second = client.post(f"{BASE}/create", json=body)
+    assert second.status_code == 202 and second.json()["job_id"] == first["job_id"]
+
+
+def test_a_job_the_first_attempt_started_but_never_reported_is_adopted_not_duplicated(service):
+    client = service[0]
+    lost = "projects/123/locations/us-central1/customJobs/789"
+    client.listed.append(SimpleNamespace(name=lost, state=SimpleNamespace(name="JOB_STATE_RUNNING")))
+    response = client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]})
+    assert response.status_code == 202 and response.json()["job_id"] == lost
+    assert client.created == []
+
+
+def test_a_create_that_timed_out_after_vertex_made_the_job_returns_that_job(service, monkeypatch):
+    from google.api_core.exceptions import DeadlineExceeded
+
+    client, objects, calls, job = service
+    made = "projects/123/locations/us-central1/customJobs/789"
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+
+    def create(**kwargs):
+        client.created.append(kwargs)
+        client.listed.append(SimpleNamespace(name=made, state=SimpleNamespace(name="JOB_STATE_PENDING")))
+        raise DeadlineExceeded("no answer")
+
+    monkeypatch.setattr(api.job_client(), "create_custom_job", create)
+    response = client.post(f"{BASE}/create", json={"request_id": "r1", "peptides": ["ALPMHIR"]})
+    assert response.status_code == 202 and response.json()["job_id"] == made
     assert len(client.created) == 1
 
 

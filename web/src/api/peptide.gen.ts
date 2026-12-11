@@ -156,7 +156,7 @@ export interface paths {
         };
         /**
          * Get Food Assay Data
-         * @description The experiments stored for the run, or for one peptide when `peptide_id` is given; empty before any is saved.
+         * @description Read saved experiments. Runs without assay_data.json expose their original archived observations.
          */
         get: operations["get_food_assay_data_api_v1_jobs_food__job_id__assay_data_get"];
         put?: never;
@@ -180,6 +180,26 @@ export interface paths {
          *     and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out; `experiment_id` keeps only the measurements of that experiment.
          */
         get: operations["get_food_assay_data_summary_api_v1_jobs_food__job_id__assay_data_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/assay-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Assay Results
+         * @description Read original observations from the archived assay-results contract.
+         */
+        get: operations["get_food_assay_results_api_v1_jobs_food__job_id__assay_results_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -222,7 +242,7 @@ export interface paths {
          * @description Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement
          *     is an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the
          *     model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;
-         *     409 when the file kept changing while saving.
+         *     409 for an archived-only run or when the file kept changing while saving.
          */
         post: operations["post_food_assay_data_api_v1_jobs_food__job_id__candidates__peptide_id__assay_data_post"];
         delete?: never;
@@ -637,6 +657,368 @@ export interface components {
             recovered_fraction: components["schemas"]["Figure"];
             /** @description Theoretical yield x release efficiency. */
             released_fraction: components["schemas"]["Figure"];
+        };
+        /**
+         * ArchivedFoodDossier
+         * @description The evidence and controls that belonged to the archived report schema.
+         */
+        ArchivedFoodDossier: {
+            /** Assay Plan */
+            assay_plan?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Chemistry
+             * @description Mass and terminal state, the predicted liabilities with their residue positions, and what is not measured. Predicted liabilities, measured chemical stability and protease susceptibility are separate.
+             */
+            chemistry?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Comparison Materials
+             * @description Parent proteins and reference peptides to compare with.
+             */
+            comparison_materials?: {
+                [key: string]: unknown;
+            };
+            /** Controls */
+            controls: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Digestion
+             * @description Whether it is predicted or observed, and whether it is a final or an intermediate digestion product.
+             */
+            digestion?: {
+                [key: string]: unknown;
+            };
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Evidence Class */
+            evidence_class: string;
+            /** Gut Stability */
+            gut_stability?: {
+                [key: string]: unknown;
+            };
+            /** Length */
+            length: number;
+            /**
+             * Limitations
+             * @default
+             */
+            limitations: string;
+            /**
+             * Material Class
+             * @default peptide
+             */
+            material_class: string;
+            /** Not Established */
+            not_established?: string[];
+            /** Origin Type */
+            origin_type: string;
+            /** Peptide Id */
+            peptide_id: string;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Provenance
+             * @description Parents, digestion path, clusters, and the template and guide of a designed peptide.
+             */
+            provenance?: {
+                [key: string]: unknown;
+            };
+            /** Rank */
+            rank: number;
+            /**
+             * Ranking
+             * @description Computational rank, Pareto front and shortlist position kept apart, with the peptide's value on each objective the run used.
+             */
+            ranking?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Ranking Summary
+             * @description How the run narrowed its candidates (the same for every peptide of a run): see the results route.
+             */
+            ranking_summary?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Review
+             * @description The biology lead's decision and reason; empty until they decide.
+             */
+            review?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Safety Screening
+             * @description Predicted IgE binding as its own risk, the other safety models, sequence liabilities, missing predictions and applicability limits.
+             */
+            safety_screening?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Screening
+             * @description Per model: score, label, applicability, detail; the safety and developability objectives and their basis.
+             */
+            screening?: {
+                [key: string]: unknown;
+            };
+            /** Sequence */
+            sequence: string;
+            /** Shortlist Position */
+            shortlist_position?: number | null;
+            /**
+             * Status
+             * @default proposed: biology lead must approve the shortlist, assay concentrations and controls
+             */
+            status: string;
+            /**
+             * Summary
+             * @description Why the peptide ranks where it does.
+             */
+            summary: string;
+        };
+        /** ArchivedFoodPeptide */
+        ArchivedFoodPeptide: {
+            /**
+             * Any Parent Allergen Source
+             * @description True if a parent is an allergen source, false if none is, null if unknown.
+             */
+            any_parent_allergen_source?: boolean | null;
+            /**
+             * Applicability
+             * @description Per dimension and overall, worst case; read before the scores.
+             */
+            applicability?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Cleavage
+             * @description Cut sites per protease from the Expasy rules: counts, the predicted positions per protease, the uncut-bond fraction and a statement of what it does not measure.
+             */
+            cleavage?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Digestion Product Type
+             * @description FINAL_PRODUCT or INTERMEDIATE_PRODUCT for a digestion-derived peptide; null for a designed peptide.
+             */
+            digestion_product_type?: string | null;
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Evidence Class */
+            evidence_class: string;
+            /** Glp1 Classifier Status */
+            glp1_classifier_status?: string | null;
+            /**
+             * Glp1 Gate Passed
+             * @description Whether the GLP-1 gate passed: the GLP-1 activity model calls the peptide active, in its scope. The model is a prediction and is not validated.
+             */
+            glp1_gate_passed?: boolean | null;
+            /** Id */
+            id: string;
+            /**
+             * Limitations
+             * @default
+             */
+            limitations: string;
+            /**
+             * Models
+             * @description Per screening model: score, label, applicability, detail. A model that did not run is absent and named in `predictions_not_run`.
+             */
+            models?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Objective Values
+             * @description The peptide's value on each objective the run used (0 to 1, higher is the favourable outcome; for a model it is the ranking value, not the model's own output). Empty when the run did not record its objectives.
+             */
+            objective_values?: {
+                [key: string]: number | null;
+            };
+            /** Origin Type */
+            origin_type: string;
+            /** Parent Clusters */
+            parent_clusters?: string[];
+            /**
+             * Parent Summary
+             * @description Counts for `parents`: `n_origins` (entries in `parents`), `n_proteins` (distinct proteins), `n_clusters` and `clusters` (`cluster`, `source`, `n_proteins`; largest first, then by name), `n_proteins_without_cluster` (proteins the run's cluster file does not list), and the distinct `pathways` and `food_sources`. For a designed peptide it counts its template's parents.
+             */
+            parent_summary?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Parents
+             * @description Every protein the peptide comes from, with position, pathway, enzymes and pH. For a designed peptide they are its template's parents (see `parents_are_template`).
+             */
+            parents?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Parents Are Template
+             * @description True for a designed peptide (SYNTHETIC_DESIGN): `parents` are the proteins of the template fragment it was edited from; the designed sequence does not occur in them as written.
+             * @default false
+             */
+            parents_are_template: boolean;
+            /**
+             * Pareto Front
+             * @description Pareto front of the peptide in the model-stage pool (1: no pooled peptide beats it on every objective). Separate from rank and shortlist_position.
+             */
+            pareto_front?: number | null;
+            /** Predictions Not Run */
+            predictions_not_run?: string[];
+            /** Rank */
+            rank: number;
+            /**
+             * Rationale
+             * @default
+             */
+            rationale: string;
+            /**
+             * Review
+             * @description The biology lead's current decision on this peptide (decision, reason, reviewer, decided_at); null until they decide. It never changes the rank.
+             */
+            review?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Scores
+             * @description Objectives the ranking compared: safety (the safety models other than IgE binding), developability, digestion_plausibility, uncut_bond_fraction, coverage. uncut_bond_fraction does not measure survival in the gut.
+             */
+            scores?: {
+                [key: string]: unknown;
+            };
+            /** Sequence */
+            sequence: string;
+            /**
+             * Shortlist Position
+             * @description Position in the biology shortlist; null when the peptide is not on it.
+             */
+            shortlist_position?: number | null;
+            /**
+             * Shortlist Reason
+             * @description Why the peptide is on the shortlist or not: left off (a model calls it unfavourable), skipped (3 peptides of its parent family are already listed, a near-duplicate or the designed-peptide limit) or not needed (list full).
+             */
+            shortlist_reason?: string | null;
+        };
+        /** ArchivedFoodProtein */
+        ArchivedFoodProtein: {
+            /** Accession */
+            accession: string;
+            /** Allergen Source */
+            allergen_source: boolean | null;
+            /** Cluster */
+            cluster: string | null;
+            /** Food Source */
+            food_source: string | null;
+            /** Length */
+            length: number;
+            /** Protein Family */
+            protein_family: string | null;
+            /** Protein Id */
+            protein_id: string;
+        };
+        /** ArchivedFoodProteinsResponse */
+        ArchivedFoodProteinsResponse: {
+            /** Job Id */
+            job_id: string;
+            /** Proteins */
+            proteins: components["schemas"]["ArchivedFoodProtein"][];
+        };
+        /** ArchivedFoodResults */
+        ArchivedFoodResults: {
+            /**
+             * Archive Format
+             * @default food-v1
+             * @constant
+             */
+            archive_format: "food-v1";
+            /**
+             * Clusters
+             * @description How each protein's cluster was assigned: the number of proteins per source (family, sequence or protein_id).
+             */
+            clusters?: {
+                [key: string]: unknown;
+            };
+            /** Controls */
+            controls: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Digestion Warnings
+             * @description Where the digestion run again disagrees with a recorded origin of a ranked peptide; a warning only, it never fails a run.
+             */
+            digestion_warnings?: {
+                [key: string]: unknown;
+            }[];
+            /** Facts */
+            facts?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Gate
+             * @description GLP-1 gate and diversity report of the selection, including any shortfall.
+             */
+            gate?: {
+                [key: string]: unknown;
+            };
+            /** Job Id */
+            job_id: string;
+            /** Library */
+            library: {
+                [key: string]: unknown;
+            };
+            /** N Final */
+            n_final?: number | null;
+            /** Peptides */
+            peptides: components["schemas"]["ArchivedFoodPeptide"][];
+            /**
+             * Pipeline
+             * @default food
+             * @constant
+             */
+            pipeline: "food";
+            /**
+             * Protein Qc
+             * @description Upload records that did not become a protein (an error drops a record, a warning names a duplicate sequence that was left out): record position, protein_id (always null), severity, code, message and the record's FASTA header.
+             */
+            protein_qc?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Provenance
+             * @description Outcome of the provenance check of the final peptides: how many were checked and any issue. A run with an issue fails, so it is normally empty.
+             */
+            provenance?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Ranking Summary
+             * @description How the run narrowed its candidates: the stage counts, the hard rules and what they removed, the objectives, the selection and tie-break rules, the GLP-1 gate and the caps, with the peptides each dropped. A value an older run did not record is null.
+             */
+            ranking_summary?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Review Gate
+             * @description The biological approval gate: its status, the approved, on-hold, rejected and pending shortlisted peptides, and the rule that ranks are never changed by the review.
+             */
+            review_gate?: {
+                [key: string]: unknown;
+            };
+            /** Run Id */
+            run_id: string;
+            /** Shortlist */
+            shortlist: components["schemas"]["ArchivedFoodPeptide"][];
+            /** Status */
+            status: string;
         };
         /**
          * AssayContext
@@ -1497,6 +1879,13 @@ export interface components {
             /** Job Id */
             job_id: string;
             /**
+             * Legacy Assay Results
+             * @description Original observations from assays.json, grouped by peptide in save order.
+             */
+            legacy_assay_results?: {
+                [key: string]: unknown;
+            }[];
+            /**
              * Peptide Id
              * @description The peptide the list is limited to; null for every peptide of the run.
              */
@@ -1506,6 +1895,17 @@ export interface components {
         FoodAssayDataSaved: {
             /** @description The experiment as stored: with the measurements it already had when the id was in use, and the hash of each measurement's content. */
             experiment: components["schemas"]["Experiment"];
+        };
+        /** FoodAssayResultsResponse */
+        FoodAssayResultsResponse: {
+            /** Assay Results */
+            assay_results: {
+                [key: string]: unknown;
+            }[];
+            /** Job Id */
+            job_id: string;
+            /** Peptide Id */
+            peptide_id: string | null;
         };
         /** FoodAssaySummaryResponse */
         FoodAssaySummaryResponse: {
@@ -4513,6 +4913,39 @@ export interface operations {
             };
         };
     };
+    get_food_assay_results_api_v1_jobs_food__job_id__assay_results_get: {
+        parameters: {
+            query?: {
+                peptide_id?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodAssayResultsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_food_job_api_v1_jobs_food__job_id__cancel_post: {
         parameters: {
             query?: never;
@@ -4600,7 +5033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FoodDossier"];
+                    "application/json": components["schemas"]["ArchivedFoodDossier"] | components["schemas"]["FoodDossier"];
                 };
             };
             /** @description Validation Error */
@@ -4732,7 +5165,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FoodRunProteinsResponse"];
+                    "application/json": components["schemas"]["FoodRunProteinsResponse"] | components["schemas"]["ArchivedFoodProteinsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -4763,7 +5196,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FoodJobResultsResponse"];
+                    "application/json": components["schemas"]["FoodJobResultsResponse"] | components["schemas"]["ArchivedFoodResults"];
                 };
             };
             /** @description Validation Error */

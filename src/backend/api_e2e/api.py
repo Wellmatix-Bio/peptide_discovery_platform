@@ -63,6 +63,7 @@ from common.sequence_utils import parse_sequence_items
 from schemas.brief import Brief, CosmeticBrief, MetabolicBrief
 from schemas.e2e_config import validate_job_config
 from food.pipeline.run_config import FOOD_REQUIRED_WEIGHT_FILES, FoodRunConfig
+from food.shared import archived_dossier, archived_dossier_pdf
 from food.shared.dossier import (
     FoodDossier,
     ReviewRecord,
@@ -103,10 +104,12 @@ from food.shared.protein_facts import (
 )
 from food.shared.run_store import (
     PEPTIDES_FILE,
+    read_archived_candidates,
     read_protein_qc_issues,
     read_proteins,
     read_ranked_peptides,
     restore_candidate_entities,
+    uses_legacy_candidates,
     write_protein_qc_issues,
     write_proteins,
 )
@@ -2016,6 +2019,39 @@ _FOOD_SCORE_KEYS = (
     "cluster",
 )
 
+
+class ArchivedFoodPeptide(FoodRankedPeptide):
+    evidence: dict
+
+
+class ArchivedFoodResults(FoodJobResultsResponse):
+    archive_format: Literal["food-v1"] = "food-v1"
+    peptides: list[ArchivedFoodPeptide]
+    shortlist: list[ArchivedFoodPeptide]
+    controls: list[dict]
+    library: dict
+
+
+def _archived_food_peptide(candidate, review, objectives, clusters):
+    peptide = _food_peptide(candidate, review, objectives, clusters)
+    predictions = candidate["predictions"]
+    ranking = predictions["ranking"]
+    screening = predictions.get("screening", {})
+    fields = (
+        "evidence_type", "evidence_gate_passed", "evidence_applies_to", "evidence_direction",
+        "evidence_peptide", "evidence_similarity", "evidence_study", "evidence_assay",
+        "evidence_food_derivation", "evidence_tier", "nearest_positive", "nearest_positive_sim",
+        "nearest_negative", "nearest_negative_sim", "prior_art_alert", "template_evidence_applies_to",
+        "template_evidence_type", "template_evidence_direction", "template_evidence_peptide",
+        "template_evidence_similarity", "template_evidence_study", "template_evidence_assay",
+        "template_evidence_food_derivation", "template_evidence_tier",
+    )
+    if ranking.get("evidence") is not None:
+        peptide.scores["evidence"] = ranking["evidence"]
+    evidence = {k: ranking.get(k, screening.get(k)) for k in fields}
+    return ArchivedFoodPeptide(**peptide.model_dump(), evidence={k: v for k, v in evidence.items() if v is not None})
+
+
 def _food_peptide(
     candidate: dict,
     review: dict | None = None,
@@ -2090,7 +2126,7 @@ def _read_json_if_present(path: str, default):
 
 # Declared before the generic /{job_id:path}/... routes, as the status route above.
 @app.get(
-    "/api/v1/jobs/food/{job_id:path}/results", response_model=FoodJobResultsResponse
+    "/api/v1/jobs/food/{job_id:path}/results", response_model=FoodJobResultsResponse | ArchivedFoodResults
 )
 def get_food_job_results(job_id: str):
     """The ranked peptides of a finished food run with their traceability, applicability and limitations, and the shortlist. Empty until the job has succeeded."""
@@ -2115,9 +2151,15 @@ def get_food_job_results(job_id: str):
     current = latest(_food_review_log(run_dir))
     report = _read_json_if_present(storage.join(run_dir, "ranking_report.json"), {})
     objectives = (report.get("facts") or {}).get("objectives_used")
-    clusters = load_protein_clusters(run_dir)
+    archived = uses_legacy_candidates(run_dir)
+    if archived:
+        cluster_file = _read_json_if_present(storage.join(run_dir, "protein_clusters.json"), {})
+        clusters = cluster_file.get("clusters") or {}
+    else:
+        clusters = load_protein_clusters(run_dir)
+    present_peptide = _archived_food_peptide if archived else _food_peptide
     peptides = [
-        _food_peptide(c, current.get(c["id"]), objectives, clusters)
+        present_peptide(c, current.get(c["id"]), objectives, clusters)
         for c in _food_ranked_candidates(run_dir)
     ]
     sources: dict[str, int] = {}
@@ -2133,13 +2175,21 @@ def get_food_job_results(job_id: str):
         report.get("gate", {}),
         report.get("facts", {}),
     )
-    response.protein_qc = [i.model_dump() for i in read_protein_qc_issues(run_dir)]
     response.clusters = {"proteins_per_source": sources}
     response.provenance = _read_json_if_present(
         storage.join(run_dir, "provenance_check.json"), {}
     )
     response.ranking_summary = _food_run_summary(run_dir, len(response.shortlist))
     response.digestion_warnings = report.get("digestion_warnings", [])
+    if archived:
+        response.clusters["notes"] = cluster_file.get("notes", [])
+        response.protein_qc = _read_json_if_present(storage.join(run_dir, "protein_qc.json"), [])
+        return ArchivedFoodResults(
+            **response.model_dump(exclude={"peptides", "shortlist"}),
+            peptides=peptides, shortlist=response.shortlist, controls=report.get("controls", []),
+            library=_read_json_if_present(storage.join(run_dir, "library_match.json"), {}),
+        )
+    response.protein_qc = [i.model_dump() for i in read_protein_qc_issues(run_dir)]
     return response
 
 
@@ -2154,7 +2204,8 @@ def _food_run_summary(run_dir: str, n_shortlisted: int | None = None) -> dict:
         if storage.exists(audit_path)
         else []
     )
-    return ranking_summary(
+    summary = archived_dossier.ranking_summary if uses_legacy_candidates(run_dir) else ranking_summary
+    return summary(
         _read_json_if_present(storage.join(run_dir, "ranking_report.json"), {}),
         audit,
         n_shortlisted,
@@ -2274,12 +2325,49 @@ class FoodRunProteinsResponse(BaseModel):
     )
 
 
+class ArchivedFoodProtein(BaseModel):
+    protein_id: str
+    accession: str
+    length: int
+    food_source: str | None
+    allergen_source: bool | None
+    cluster: str | None
+    protein_family: str | None
+
+
+class ArchivedFoodProteinsResponse(BaseModel):
+    job_id: str
+    proteins: list[ArchivedFoodProtein]
+
+
 @app.get(
-    "/api/v1/jobs/food/{job_id:path}/proteins", response_model=FoodRunProteinsResponse
+    "/api/v1/jobs/food/{job_id:path}/proteins", response_model=FoodRunProteinsResponse | ArchivedFoodProteinsResponse
 )
 def get_food_run_proteins(job_id: str):
     """The proteins a food run used, as saved: identity, food source, the library's record where the sequence matched it, the cluster once the worker has assigned it, and the supplier fields. Available as soon as the run is accepted."""
-    name, _ = _food_run_dir(job_id)
+    name, run_dir = _food_run_dir(job_id)
+    if uses_legacy_candidates(run_dir):
+        path = storage.join(run_dir, "proteins.fasta")
+        if not storage.exists(path):
+            raise HTTPException(404, "The proteins of this run are not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            fasta = Path(tmp) / "proteins.fasta"
+            fasta.write_text(storage.read_text(path), encoding="utf-8")
+            proteins, _ = read_protein_fasta(fasta)
+        if not proteins:
+            raise HTTPException(404, "The proteins of this run are not available")
+        facts = _read_json_if_present(storage.join(run_dir, "proteins.json"), {})
+        clusters = _read_json_if_present(storage.join(run_dir, "protein_clusters.json"), {}).get("clusters") or {}
+        rows = []
+        for p in proteins:
+            source, cluster = facts.get(p.substrate_id, {}), clusters.get(p.substrate_id, {})
+            rows.append(ArchivedFoodProtein(
+                protein_id=p.substrate_id, accession=p.accession, length=len(p.sequence),
+                food_source=source.get("food_source") or p.food_source or None,
+                allergen_source=source.get("allergen_source"), cluster=cluster.get("cluster"),
+                protein_family=cluster.get("protein_family"),
+            ))
+        return ArchivedFoodProteinsResponse(job_id=name, proteins=rows)
     return FoodRunProteinsResponse(
         job_id=name,
         proteins=[
@@ -2302,6 +2390,9 @@ def _finished_food_run(job_id: str) -> tuple[str, str]:
 
 def _food_ranked_candidates(run_dir: str) -> list[dict]:
     if not storage.exists(storage.join(run_dir, PEPTIDES_FILE)):
+        if uses_legacy_candidates(run_dir):
+            facts = _read_json_if_present(storage.join(run_dir, "proteins.json"), {})
+            return _nan_to_none(restore_parent_facts(read_archived_candidates(run_dir), facts))
         raise HTTPException(
             404, "Job reported success but the ranked candidates are missing"
         )
@@ -2324,7 +2415,7 @@ def _food_reviews(run_dir: str) -> dict[str, dict]:
 
 # Declared before the generic /{job_id:path}/... routes, as the status route above.
 @app.get(
-    "/api/v1/jobs/food/{job_id:path}/dossiers/{peptide_id}", response_model=FoodDossier
+    "/api/v1/jobs/food/{job_id:path}/dossiers/{peptide_id}", response_model=archived_dossier.ArchivedFoodDossier | FoodDossier
 )
 def get_food_dossier(
     job_id: str, peptide_id: str, format: Literal["json", "html", "pdf"] = "json"
@@ -2338,17 +2429,21 @@ def get_food_dossier(
         raise HTTPException(
             404, f"{peptide_id} is not among the ranked peptides of this run"
         )
-    dossier = build_dossier(
-        candidate,
-        _food_reviews(run_dir).get(peptide_id),
-        _food_run_summary(run_dir),
-    )
+    review = _food_reviews(run_dir).get(peptide_id)
+    summary = _food_run_summary(run_dir)
+    controls = archived_dossier.controls_for_run(run_dir, _read_json_if_present)
+    if controls is None:
+        dossier = build_dossier(candidate, review, summary)
+        render_pdf, render_html = dossier_pdf, dossier_html
+    else:
+        dossier = archived_dossier.build_dossier(candidate, controls, review, summary)
+        render_pdf, render_html = archived_dossier_pdf.dossier_pdf, archived_dossier.dossier_html
     if format == "pdf":
         return _pdf_response(
-            dossier_pdf([dossier]),
+            render_pdf([dossier]),
             f"dossier_{dossier.sequence}_{dossier.peptide_id}.pdf",
         )
-    return HTMLResponse(dossier_html(dossier)) if format == "html" else dossier
+    return HTMLResponse(render_html(dossier)) if format == "html" else dossier
 
 
 def _pdf_response(body: bytes, filename: str) -> Response:
@@ -2376,13 +2471,15 @@ def get_food_shortlist_dossiers_pdf(job_id: str):
     reviews, summary = _food_reviews(run_dir), _food_run_summary(
         run_dir, len(shortlisted)
     )
+    controls = archived_dossier.controls_for_run(run_dir, _read_json_if_present)
+    if controls is None:
+        dossiers = [build_dossier(c, reviews.get(c["id"]), summary) for c in shortlisted]
+        body = dossier_pdf(dossiers)
+    else:
+        dossiers = [archived_dossier.build_dossier(c, controls, reviews.get(c["id"]), summary) for c in shortlisted]
+        body = archived_dossier_pdf.dossier_pdf(dossiers)
     return _pdf_response(
-        dossier_pdf(
-            [
-                build_dossier(c, reviews.get(c["id"]), summary)
-                for c in shortlisted
-            ]
-        ),
+        body,
         f"shortlist_dossiers_{_run_id_from_job_id(name)}.pdf",
     )
 
@@ -2391,10 +2488,10 @@ def get_food_shortlist_dossiers_pdf(job_id: str):
 def get_food_experiment_sheet(job_id: str):
     """CSV for the biology review: the shortlisted peptides in shortlist order. Assay design, decision, reviewer and comments are left empty."""
     name, run_dir = _finished_food_run(job_id)
-    body = experiment_sheet_csv(
-        _food_ranked_candidates(run_dir),
-        _food_reviews(run_dir),
-    )
+    candidates, reviews = _food_ranked_candidates(run_dir), _food_reviews(run_dir)
+    controls = archived_dossier.controls_for_run(run_dir, _read_json_if_present)
+    body = (experiment_sheet_csv(candidates, reviews) if controls is None
+            else archived_dossier.experiment_sheet_csv(candidates, controls, reviews))
     return Response(
         body,
         media_type="text/csv",
@@ -2459,6 +2556,8 @@ def put_food_review(job_id: str, peptide_id: str, request: ReviewRequest):
     in the history and the latest one is current. The ranking is never changed by a review. There is no sign-in yet, so the reviewer is the name sent.
     """
     _, run_dir = _finished_food_run(job_id)
+    if uses_legacy_candidates(run_dir):
+        raise HTTPException(409, "Archived Food runs are read-only")
     candidates = _food_ranked_candidates(run_dir)
     candidate = next((c for c in candidates if c["id"] == peptide_id), None)
     if candidate is None:
@@ -2493,6 +2592,30 @@ class FoodAssayDataResponse(BaseModel):
         default_factory=list,
         description="One entry per experiment of a peptide, grouped by peptide, in the order saved.",
     )
+    legacy_assay_results: list[dict[str, Any]] = Field(
+        default_factory=list,
+        exclude_if=lambda records: not records,
+        description="Original observations from assays.json, grouped by peptide in save order.",
+    )
+
+
+class FoodAssayResultsResponse(BaseModel):
+    job_id: str
+    peptide_id: str | None
+    assay_results: list[dict[str, Any]]
+
+
+def _legacy_food_assay_results(run_dir: str, peptide_id: str | None) -> list[dict]:
+    path = storage.join(run_dir, "assays.json")
+    if not storage.exists(path):
+        return []
+    groups = json.loads(storage.read_text(path))
+    return [
+        record
+        for candidate_id, records in groups.items()
+        if peptide_id is None or candidate_id == peptide_id
+        for record in records
+    ]
 
 
 class FoodAssaySummaryResponse(BaseModel):
@@ -2515,9 +2638,15 @@ def post_food_assay_data(job_id: str, peptide_id: str, request: Experiment):
     """Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement
     is an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the
     model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;
-    409 when the file kept changing while saving.
+    409 for an archived-only run or when the file kept changing while saving.
     """
     _, run_dir = _finished_food_run(job_id)
+    if not storage.exists(storage.join(run_dir, "assay_data.json")) and (
+        storage.exists(storage.join(run_dir, "assays.json")) or uses_legacy_candidates(run_dir)
+    ):
+        raise HTTPException(
+            409, "Archived assay records are read-only. Use a current-format run to save measurements."
+        )
     try:
         return FoodAssayDataSaved(experiment=add_experiment(run_dir, peptide_id, request))
     except FileNotFoundError:
@@ -2539,10 +2668,31 @@ def post_food_assay_data(job_id: str, peptide_id: str, request: Experiment):
     response_model=FoodAssayDataResponse,
 )
 def get_food_assay_data(job_id: str, peptide_id: str | None = None):
-    """The experiments stored for the run, or for one peptide when `peptide_id` is given; empty before any is saved."""
+    """Read saved experiments. Runs without assay_data.json expose their original archived observations."""
     name, run_dir = _finished_food_run(job_id)
+    if storage.exists(storage.join(run_dir, "assay_data.json")):
+        return FoodAssayDataResponse(
+            job_id=name, peptide_id=peptide_id, entries=assay_entries(run_dir, peptide_id)
+        )
     return FoodAssayDataResponse(
-        job_id=name, peptide_id=peptide_id, entries=assay_entries(run_dir, peptide_id)
+        job_id=name,
+        peptide_id=peptide_id,
+        entries=[],
+        legacy_assay_results=_legacy_food_assay_results(run_dir, peptide_id),
+    )
+
+
+@app.get(
+    "/api/v1/jobs/food/{job_id:path}/assay-results",
+    response_model=FoodAssayResultsResponse,
+)
+def get_food_assay_results(job_id: str, peptide_id: str | None = None):
+    """Read original observations from the archived assay-results contract."""
+    name, run_dir = _finished_food_run(job_id)
+    return FoodAssayResultsResponse(
+        job_id=name,
+        peptide_id=peptide_id,
+        assay_results=_legacy_food_assay_results(run_dir, peptide_id),
     )
 
 

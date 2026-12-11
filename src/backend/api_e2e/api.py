@@ -14,12 +14,10 @@ from pathlib import Path
 from typing import Annotated, Literal, Union
 from fastapi import FastAPI, HTTPException
 from google.api_core.exceptions import (
-    DeadlineExceeded,
-    GatewayTimeout,
+    Cancelled,
     GoogleAPICallError,
-    InternalServerError,
     NotFound,
-    ServiceUnavailable,
+    ServerError,
 )
 from google.auth.exceptions import GoogleAuthError
 from pydantic import (
@@ -187,8 +185,8 @@ def job_name(job_id):
 
 CLAIM_WAIT_SECONDS = 60  # how long a call looks for a job another call (or its own lost reply) may have created before answering 409
 CREATE_RETRY_WAIT_SECONDS = 3  # between two looks for that job, so Vertex's job list can catch up
-#: Errors after which the job may or may not exist; any other Google error means Vertex refused it.
-_CREATE_UNSURE = (DeadlineExceeded, ServiceUnavailable, InternalServerError, GatewayTimeout)
+#: Errors after which the job may or may not exist: every server-side failure (deadline, unavailable, internal, UNKNOWN, ...) and a cancelled call. Any other Google error means Vertex refused it.
+_CREATE_UNSURE = (ServerError, Cancelled)
 
 #: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
 #:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another

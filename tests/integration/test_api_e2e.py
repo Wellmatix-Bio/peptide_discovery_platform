@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 import time
 
-from google.api_core.exceptions import DeadlineExceeded, InvalidArgument, NotFound, ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, InvalidArgument, NotFound, ServiceUnavailable, Unknown
 from backend.api_e2e import api
 from backend.worker_e2e.worker import load_job_config
 from schemas.stage_configs import resolve_params
@@ -852,3 +852,40 @@ def test_late_first_create_never_submits_a_second_job(service, monkeypatch, pipe
     assert response.status_code == 202, response.text
     assert response.json()["job_id"] == accepted[0].name
     assert accepted[0].name.endswith("/701")
+
+
+@pytest.mark.parametrize("pipeline", ["cosmetic", "metabolic"])
+def test_an_unknown_create_error_keeps_the_request_reserved_until_the_job_shows(service, monkeypatch, pipeline):
+    """Vertex accepts the job but the answer is gRPC UNKNOWN and the list is late: the same request id must get the original job, never a second."""
+    client, sdk, _, objects, _, _ = service
+    monkeypatch.setenv(f"WORKER_{pipeline.upper()}_IMAGE_URI", "fixture/worker")
+    monkeypatch.setenv(f"SEED_CANDIDATES_FILE_{pipeline.upper()}", "gs://test/fixture")
+    monkeypatch.setattr(api, "CLAIM_WAIT_SECONDS", 0)
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    payload = metabolic_payload() if pipeline == "metabolic" else {
+        "pipeline": "cosmetic",
+        "stages": {"s01_cosmetic_therapeutic_product_brief": {}},
+    }
+    payload["request_id"] = f"unknown-create-{pipeline}"
+    claim = f"gs://test/artifacts/requests/{payload['request_id']}/claim"
+    accepted, creates = [], []
+    hidden = []  # accepted by Vertex, not yet in its list
+
+    def create(**kwargs):
+        creates.append(kwargs)
+        job = SimpleNamespace(name=f"{kwargs['parent']}/customJobs/{700 + len(creates)}", state=SimpleNamespace(name="JOB_STATE_PENDING"))
+        hidden.append(job)
+        raise Unknown("the answer is unknown")
+
+    monkeypatch.setattr(sdk, "create_custom_job", create)
+    monkeypatch.setattr(sdk, "list_custom_jobs", lambda **kwargs: list(accepted))
+
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409  # pending: the list is still empty
+    assert objects[claim].startswith("creating ")  # reserved, not released as a refusal
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409  # still hidden, still no second create
+    accepted.extend(hidden)  # the job becomes visible
+    response = client.post("/api/v1/jobs/create", json=payload)
+
+    assert len(creates) == 1 and len(accepted) == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["job_id"] == accepted[0].name and accepted[0].name.endswith("/701")

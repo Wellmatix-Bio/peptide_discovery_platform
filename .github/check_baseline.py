@@ -1,17 +1,17 @@
 """Fail if the backend suite's result has moved from the recorded baseline.
 
-The backend suite cannot be green: 7 tests need model weights that are gitignored and synced at
+The backend suite cannot be green: 4 tests need model weights that are gitignored and synced at
 run time (docs/BASELINE.md). A CI job that simply required a zero exit code would therefore
 always fail, and one that ignored the exit code would notice nothing.
 
 The 4 stale test_api_e2e disagreements that used to sit alongside them are gone -- PR #6 rewrote
-those tests to describe what api.py actually does. The weight-dependent group is now 7: one
-stage-4 routeA test, the 3 allergenicity tests, and the 3 skin-sensitization tests. The three
+those tests to describe what api.py actually does. The weight-dependent group is now 4: one
+stage-4 routeA test and the 3 skin-sensitization tests. The three
 tests/integration/test_worker_e2e failures are NOT in this count; they need DEV_MODE=true, which
 this check and the CI job both set.
 
-ALL SEVEN ARE WEIGHTS, AND THAT IS THE POINT. Every failure in the recorded count now has the
-same single cause, so the baseline no longer depends on whether a developer has a .env file --
+The four failures in the recorded count all depend on missing model weights.
+The baseline no longer depends on whether a developer has a .env file --
 it reproduces identically with and without one, verified in a venv built the way ci.yml builds
 it. Two metabolic test_api_e2e failures used to break that property: they passed on any machine
 with a populated .env and failed in CI, which is why CI read 545/9 while every local run said
@@ -33,7 +33,7 @@ import subprocess
 import sys
 
 #: From docs/BASELINE.md. Update BOTH together, never just this.
-EXPECTED = {"passed": 709, "failed": 4, "errors": 0}
+EXPECTED = {"passed": 739, "failed": 4, "errors": 0}
 
 #: THE BASELINE IS A PROPERTY OF AN ENVIRONMENT, NOT JUST OF THE CODE. A module the suite imports
 #: but that is not installed turns tests into collection ERRORS, and the count moves exactly as it

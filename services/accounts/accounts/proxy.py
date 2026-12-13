@@ -19,7 +19,7 @@ route added upstream later is still covered:
    GCS path (`<artifacts>/requests/<request_id>/config.json`) with no normalization, so a
    caller-chosen value can carry `..` out of the intended prefix, and two callers choosing the
    same value overwrite each other's staging config. This proxy therefore generates the value
-   itself as `u<user_id>:<uuid4>` and keeps whatever the user typed as a local run name that
+   itself under `u<user_id>:` and keeps whatever the user typed as a local run name that
    never leaves this database. The prefix is stripped from responses on the way out.
 
 Refused outright: the API's own interactive docs (`/docs`, `/redoc`, `/openapi.json`, all live
@@ -29,6 +29,7 @@ refuse; if one is ever added, add it to REFUSED.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import posixpath
 import re
@@ -100,7 +101,9 @@ def _job_ids(path: str, query: str) -> set[str]:
     return found
 
 
-def _rewritten_body(body: bytes, content_type: str, user_id: int) -> tuple[bytes, str | None, str | None]:
+def _rewritten_body(
+    body: bytes, content_type: str, user_id: int, retry_key: str | None = None
+) -> tuple[bytes, str | None, str | None]:
     """Replace a submitted request_id with a generated one.
 
     Returns the body to forward, the request_id sent upstream, and the name the user typed (to
@@ -116,7 +119,14 @@ def _rewritten_body(body: bytes, content_type: str, user_id: int) -> tuple[bytes
         return body, None, None
     typed = data["request_id"]
     run_name = typed.strip() if isinstance(typed, str) and typed.strip() else None
-    generated = new_request_id(user_id)
+    if retry_key is None:
+        generated = new_request_id(user_id)
+    else:
+        # The same submission must reach the same API claim across workers and restarts.
+        # Never use a client string as a path segment. Keep the run name out of the ID.
+        prefix = namespace(user_id)
+        digest = hashlib.sha256(f"{prefix}{retry_key}".encode("ascii")).hexdigest()
+        generated = f"{prefix}r{digest[:32]}"
     data["request_id"] = generated
     return json.dumps(data).encode("utf-8"), generated, run_name
 
@@ -163,7 +173,14 @@ async def forward(
 
     content_type = request.headers.get("content-type", "")
     body = await request.body()
-    body, sent_request_id, run_name = _rewritten_body(body, content_type, user.id)
+    retry_key = None
+    if request.method == "POST" and service == "peptide" and path == "api/v1/jobs/create":
+        keys = request.headers.getlist("idempotency-key")
+        if keys:
+            if len(keys) != 1 or not re.fullmatch(r"[0-9a-f]{32}", keys[0]):
+                raise HTTPException(400, "Expected one 32-character lowercase hex Idempotency-Key")
+            retry_key = keys[0]
+    body, sent_request_id, run_name = _rewritten_body(body, content_type, user.id, retry_key)
     headers = {k: v for k, v in request.headers.items() if k.lower() in REQUEST_HEADERS}
 
     client: httpx.AsyncClient = request.app.state.upstream_clients[service]

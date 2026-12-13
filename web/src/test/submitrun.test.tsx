@@ -64,6 +64,44 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("retrying a submission", () => {
+  it.each(["Cosmetic", "Metabolic"] as const)("reuses the %s key until a job is confirmed", async (pipeline) => {
+    const post = vi.mocked(fetch);
+    post.mockRejectedValueOnce(new TypeError("lost response"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "still pending" }), { status: 409 }));
+    show();
+    pickPipeline(pipeline);
+    if (pipeline === "Metabolic") chooseReceptor("GLP1R");
+    submit();
+    await screen.findByText(/lost response/);
+    submit();
+    await screen.findByText(/still pending/);
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // The test router leaves the form mounted. Submitting after success is a new run.
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    const keys = post.mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key"));
+    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(keys.slice(1, 3)).toEqual([keys[0], keys[0]]);
+    expect(keys[3]).not.toBe(keys[0]);
+  });
+
+  it("does not retry a different payload under the old key", async () => {
+    const post = vi.mocked(fetch);
+    post.mockRejectedValueOnce(new TypeError("lost response"));
+    show();
+    pickPipeline("Cosmetic");
+    submit();
+    await screen.findByText(/lost response/);
+    fireEvent.change(screen.getByLabelText(/Formulation pH/), { target: { value: "6.7" } });
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const keys = post.mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key"));
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+});
+
 describe("the pipeline picker", () => {
   it("starts on wound healing, so the existing behaviour is the default", () => {
     show();

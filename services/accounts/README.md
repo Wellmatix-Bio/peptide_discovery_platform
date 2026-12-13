@@ -59,7 +59,23 @@ concept of a user. Each is a shape match, not a copy of its route table:
 3. **`request_id` is replaced, not prefixed.** The API interpolates it into a GCS
    path with no normalization, so a caller-chosen value can carry `..` out of the
    intended prefix and two callers can overwrite each other's staging config. The
-   proxy sends `u<user_id>:<uuid4>` and keeps the name you typed locally.
+   proxy keeps the name you typed locally. Without a retry key it still generates
+   a fresh `u<user_id>:<uuid4>` for every submission.
+
+## Retrying a run
+
+For `POST /api/peptide/api/v1/jobs/create`, send one `Idempotency-Key` header
+with 32 random lowercase hex digits per logical submission. Reuse the key and
+the same request body after a lost reply or a pending 409. The proxy derives
+a stable, account-scoped request ID from the key, so another worker can recover
+the same job. The header stays at the proxy. The job API checks the pipeline
+and stages against the original claim.
+
+The web app remembers unresolved submissions in the current tab. With Web
+Crypto and session storage available, the same form can also recover after
+a reload. After receiving a job ID, the next submission gets a new key even
+if its name and inputs are identical. Check history before resubmitting from
+a different tab. Roll out the accounts service before the web app.
 
 ## Say it plainly
 

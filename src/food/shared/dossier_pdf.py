@@ -122,14 +122,14 @@ def properties_block(d: FoodDossier) -> list:
     return [("title", "Peptide properties"), ("text", "  |  ".join(x for x, v in zip(parts, [p.get("length"), p.get("net_charge_pH7_4"), p.get("isoelectric_point"), p.get("gravy")]) if v is not None))]
 
 
-def origin_blocks(d: FoodDossier) -> list:
+def origin_blocks(d: FoodDossier, pathway_label=pathway_text) -> list:
     prov, designed = d.provenance, d.origin_type == "SYNTHETIC_DESIGN"
     merged: dict[tuple, dict] = {}
     for p in prov.get("parents", []):
         key = (p.get("protein_id"), p.get("start_in_precursor"), p.get("end_in_precursor"))
         row = merged.setdefault(key, {"parent": p, "pathways": [], "final": False})
-        if p.get("pathway") and pathway_text(p["pathway"]) not in row["pathways"]:
-            row["pathways"].append(pathway_text(p["pathway"]))
+        if p.get("pathway") and pathway_label(p["pathway"]) not in row["pathways"]:
+            row["pathways"].append(pathway_label(p["pathway"]))
         row["final"] = row["final"] or bool(p.get("is_limit_product"))
     rows = []
     for row in list(merged.values())[:MAX_PARENT_ROWS]:
@@ -211,7 +211,7 @@ def safety_blocks(d: FoodDossier) -> list:
     return [("title", "Safety screening"), ("pairs", pairs), ("small", s.get("rule", ""))]
 
 
-def screening_blocks(d: FoodDossier) -> list:
+def screening_blocks(d: FoodDossier, *, classifier_role: str = "it sets the GLP-1 gate and is a ranking objective") -> list:
     s = d.screening
     outputs = s.get("model_outputs") or model_outputs(s.get("models", {}))
     rows = [[MODEL.get(n, words(n)), sentence(words(o.get("label", ""))), number(o["output"], 2), APPLICABILITY.get(o.get("applicability"), words(o.get("applicability", ""))),
@@ -222,7 +222,7 @@ def screening_blocks(d: FoodDossier) -> list:
                       else "The model did not run for this peptide.")
             rows.append([MODEL[name], "Not run", "-", "Not run", reason])
     pairs = keep([("Overall applicability (the worst of all checks)", APPLICABILITY.get(s.get("applicability_overall"), words(s.get("applicability_overall", "")))),
-                  ("GLP-1 activity classifier", (str(s.get("glp1_classifier_status", "")).lower() + "; it sets the GLP-1 gate and is a ranking objective") if s.get("glp1_classifier_status") else None)])
+                  ("GLP-1 activity classifier", (str(s.get("glp1_classifier_status", "")).lower() + "; " + classifier_role) if s.get("glp1_classifier_status") else None)])
     return [("title", "Screening models"),
             ("small", "Each value is the model's own output for what it predicts, from 0 to 1; the last column says what a higher value means. The models predict different things. "
                       "Applicability is how well the peptide fits what each model was trained on: read it before the values."),
@@ -357,13 +357,13 @@ def cut_label(cut) -> str:
     return f"{cut['p1_residue']}{cut['position_in_precursor']} | {cut['p1_prime_residue']} ({enzyme_labels(cut['cleaved_by'])})"
 
 
-def digestion_blocks(d: FoodDossier) -> list:
+def digestion_blocks(d: FoodDossier, pathway_label=pathway_text) -> list:
     routes = d.digestion.get("routes") or []
     designed = d.origin_type == "SYNTHETIC_DESIGN"
     title = "Digestion detail of the template fragment (predicted)" if designed else "Digestion detail (predicted)"
     if not routes:
         return [("title", title), ("small", "Not recorded for this run.")]
-    rows = [[f"{r.get('accession') or r.get('protein_id', '')} {r.get('start_in_precursor', '')}-{r.get('end_in_precursor', '')}: {pathway_text(r['pathway'])}", cut_label(r["n_side_cut"]), cut_label(r["c_side_cut"]),
+    rows = [[f"{r.get('accession') or r.get('protein_id', '')} {r.get('start_in_precursor', '')}-{r.get('end_in_precursor', '')}: {pathway_label(r['pathway'])}", cut_label(r["n_side_cut"]), cut_label(r["c_side_cut"]),
              "; ".join(f"after residue {x['position_in_peptide']} ({x['p1_residue']} | {x['p1_prime_residue']}, {enzyme_labels(x['cleaved_by'])})" for x in r["cuts_inside_after_the_pathway"]) or "none",
              "Final" if r["product_type"] == "FINAL_PRODUCT" else "Intermediate"] for r in routes[:MAX_ROUTE_ROWS]]
     note = "A designed peptide has no digestion of its own: this is its template fragment." if designed else ""
@@ -373,11 +373,11 @@ def digestion_blocks(d: FoodDossier) -> list:
     return out
 
 
-def chemistry_blocks(d: FoodDossier) -> list:
+def chemistry_blocks(d: FoodDossier, *, empty_liabilities: str = "none found") -> list:
     c = d.chemistry
     if not c:
         return []
-    liabilities = "; ".join(x["text"] for x in c.get("predicted_liabilities", [])) or "none found"
+    liabilities = "; ".join(x["text"] for x in c.get("predicted_liabilities", [])) or empty_liabilities
     mass = (f"{number(c.get('monoisotopic_mass_da'), 4)} Da monoisotopic; {number(c.get('average_mass_da'), 2)} Da average" if c.get("monoisotopic_mass_da") is not None else "Not available")
     return [("title", "Chemistry"),
             ("pairs", keep([("Mass", mass + (f" ({c['mass_source']})" if c.get("mass_source") else "")), ("Terminal state", c.get("terminal_modifications")),
@@ -385,7 +385,7 @@ def chemistry_blocks(d: FoodDossier) -> list:
                             ("Protease susceptibility", c.get("protease_susceptibility"))]))]
 
 
-def ranking_blocks(d: FoodDossier) -> list:
+def ranking_blocks(d: FoodDossier, *, short_names=OBJECTIVE_SHORT, label=objective_name) -> list:
     r = d.ranking
     if not r:
         return []
@@ -397,7 +397,7 @@ def ranking_blocks(d: FoodDossier) -> list:
     out = [("title", "Ranking"), ("pairs", pairs)]
     objectives = r.get("objectives")
     if objectives:
-        out.append(("small", "Objective values (the ranking values, 0 to 1, higher is favourable; each model's own output is in the screening table): " + "; ".join(f"{OBJECTIVE_SHORT.get(o['name']) or objective_name(o['name'])} {number(o['value'], 2)}" for o in objectives) + "."))
+        out.append(("small", "Objective values (the ranking values, 0 to 1, higher is favourable; each model's own output is in the screening table): " + "; ".join(f"{short_names.get(o['name']) or label(o['name'])} {number(o['value'], 2)}" for o in objectives) + "."))
     return out
 
 
@@ -519,6 +519,14 @@ def dossier_pdf(dossiers: list[FoodDossier]) -> bytes:
 
 
 def _build(dossiers: list[FoodDossier]) -> tuple[bytes, list[float]]:
+    ranking_page = [plain_ranking(dossiers)] if dossiers and dossiers[0].ranking_summary else []  # only when the run recorded how it ranked
+    shared = shared_limits(dossiers)
+    pages = [plain_overview(dossiers), plain_shared(dossiers), *ranking_page, *[plain_dossier(d, shared) for d in dossiers]]
+    return render_pages(pages)
+
+
+def render_pages(pages: list[dict]) -> tuple[bytes, list[float]]:
+    """Lay out the supplied report pages, keeping their order and page totals."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -600,8 +608,7 @@ def _build(dossiers: list[FoodDossier]) -> tuple[bytes, list[float]]:
         return max((fit_one(option) for option in options), key=lambda result: result[1])
 
     buffer = io.BytesIO()
-    ranking_page = [plain_ranking(dossiers)] if dossiers and dossiers[0].ranking_summary else []  # only when the run recorded how it ranked
-    total = len(dossiers) + 2 + len(ranking_page)
+    total = len(pages)
 
     def footer(canvas, doc):
         canvas.saveState()
@@ -614,8 +621,6 @@ def _build(dossiers: list[FoodDossier]) -> tuple[bytes, list[float]]:
                                author="Peptide discovery platform")
     document.addPageTemplates([PageTemplate(id="p", frames=[Frame(margin, margin, inner_w, inner_h, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)], onPage=footer)])
     story, scales = [], []
-    shared = shared_limits(dossiers)
-    pages = [plain_overview(dossiers), plain_shared(dossiers), *ranking_page, *[plain_dossier(d, shared) for d in dossiers]]
     for i, plain in enumerate(pages):
         flowables, k = fit(plain)
         scales.append(k)

@@ -8,7 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import DeadlineExceeded, InvalidArgument, ServiceUnavailable
+from google.api_core.exceptions import (
+    DeadlineExceeded, FailedPrecondition, InvalidArgument, PermissionDenied,
+    ServiceUnavailable, Unauthenticated, Unknown,
+)
 
 from backend.api_e2e import api
 from food.pipeline.run_config import FOOD_REQUIRED_WEIGHT_FILES, FoodRunConfig
@@ -231,15 +234,70 @@ def test_late_first_create_never_submits_a_second_job(service, monkeypatch, late
     assert response.json()["job_id"] == accepted[0].name and accepted[0].name.endswith("/701")
 
 
-def test_a_create_that_vertex_refused_is_not_tried_again(service):
-    client, *_ = service
+@pytest.fixture
+def submission(service, monkeypatch):
+    # These bookkeeping checks do not need the external input library.
+    prepared = api.FoodInput(fasta="", proteins=[], issues=[], accepted=1, rejected=[], mode="upload")
+    monkeypatch.setattr(api, "_prepare_food_input", lambda request: prepared)
+    monkeypatch.setattr(api, "CLAIM_WAIT_SECONDS", 0)
+    return service
+
+
+def test_unknown_create_remains_reserved_until_the_original_job_is_visible(submission):
+    client, _, _, job = submission
+
+    def accepted_with_unknown_reply(**kwargs):
+        client.created.append(kwargs)
+        raise Unknown("provider accepted the job but its reply was lost")
+
+    client.sdk.create_custom_job = accepted_with_unknown_reply
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    client.sdk.listed.append(job)
+    response = client.post(f"{BASE}/create", json=BODY)
+    assert response.status_code == 202 and response.json()["job_id"] == job.name
+    assert len(client.created) == 1 and client.created[0]["retry"] is None
+
+
+def test_legacy_rejection_can_only_recover_the_original_job(submission):
+    client, objects, _, job = submission
+    request = api.FoodCreateRequest.model_validate(BODY)
+    fingerprint = api._fingerprint("food", request.model_dump(exclude={"request_id"}))
+    objects[FOLDER + "claim"] = f"rejected 1 {fingerprint}"
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    client.sdk.listed.append(job)
+    response = client.post(f"{BASE}/create", json=BODY)
+    assert response.status_code == 202 and response.json()["job_id"] == job.name
+    assert client.created == []
+
+
+def test_claim_refused_for_another_request_during_lookup_is_not_reopened(submission):
+    client, objects, *_ = submission
+
+    def lookup(request):
+        objects[FOLDER + "claim"] = "refused 1 other-fingerprint"
+        return []
+
+    client.sdk.list_custom_jobs = lookup
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    assert client.created == []
+
+
+@pytest.mark.parametrize("refusal", [InvalidArgument, FailedPrecondition, PermissionDenied, Unauthenticated])
+def test_a_definite_refusal_allows_a_new_attempt_on_client_retry(submission, refusal):
+    client, *_ = submission
+    original_create = client.sdk.create_custom_job
 
     def create(**kwargs):
         client.created.append(kwargs)
-        raise InvalidArgument("bad job")
+        raise refusal("provider refused the job")
 
     client.sdk.create_custom_job = create
     assert client.post(f"{BASE}/create", json=BODY).status_code == 502 and len(client.created) == 1
+    client.sdk.create_custom_job = original_create
+    response = client.post(f"{BASE}/create", json=BODY)
+    assert response.status_code == 202 and response.json()["job_id"] == JOB
+    assert len(client.created) == 2
 
 
 def test_a_retry_is_answered_before_any_setting_or_bucket_check(service, monkeypatch):

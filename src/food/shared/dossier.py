@@ -167,10 +167,15 @@ def _comparison_materials(candidate: dict, screening: dict, generation: dict) ->
     return {"parent_proteins": list(proteins.values()), "reference_peptides": references}
 
 
-def _safety_screening(models: dict, screening: dict, ranking: dict, sequence: str = "") -> dict:
+def _safety_screening(models: dict, screening: dict, ranking: dict, sequence: str = "", *, saved_only: bool = False) -> dict:
     """IgE binding is reported as its own risk; the other safety models, the sequence liabilities, what did not run and each model's applicability sit beside it."""
     ige = models.get("allergenicity")
     liabilities = [n for n in (screening.get("liabilities") or "").split(";") if n]
+    if saved_only:
+        # The archive contains flag names, but older snapshots did not keep their sites.
+        sites = [{"sites": None, "text": LIABILITY_TEXT.get(n, n.replace("_", " "))} for n in liabilities]
+    else:
+        sites = liability_sites(liabilities, sequence)
     return {
         "ige_binding": ({"status": "RUN", "label": ige.get("label"), "ige_binding_score": model_outputs({"allergenicity": ige})["allergenicity"]["output"],
                          "ranking_score": ige.get("score"), "applicability": ige.get("applicability"), "detail": ige.get("detail"),
@@ -180,8 +185,8 @@ def _safety_screening(models: dict, screening: dict, ranking: dict, sequence: st
         "parent_allergen_flag": screening.get("parent_allergen_flag"),
         "other_safety_models": {n: v for n, v in model_outputs(models).items() if n == "cytotoxicity"},
         "safety_score": ranking.get("safety"), "safety_score_note": "A ranking value from the safety models other than IgE binding (higher is the favourable outcome). null means no such model could be counted.",
-        "sequence_liabilities": [{"name": n, "meaning": LIABILITY_TEXT.get(n, n.replace("_", " ")), "sites": s["sites"], "text": s["text"]} for n, s in zip(liabilities, liability_sites(liabilities, sequence))],
-        "oxidation_risks": [{"name": n, "meaning": LIABILITY_TEXT[n], "sites": s["sites"], "text": s["text"]} for n, s in zip(liabilities, liability_sites(liabilities, sequence)) if n in OXIDATION_LIABILITIES],
+        "sequence_liabilities": [{"name": n, "meaning": LIABILITY_TEXT.get(n, n.replace("_", " ")), "sites": s["sites"], "text": s["text"]} for n, s in zip(liabilities, sites)],
+        "oxidation_risks": [{"name": n, "meaning": LIABILITY_TEXT[n], "sites": s["sites"], "text": s["text"]} for n, s in zip(liabilities, sites) if n in OXIDATION_LIABILITIES],
         "predictions_not_run": [n for n in (ranking.get("predictions_not_run") or "").split(";") if n],
         "models_left_out_of_the_safety_score": [n for n in (ranking.get("safety_flagged_models") or "").split(";") if n],
         "applicability_limits": {k.removeprefix("applicability_"): v for k, v in ranking.items() if k.startswith("applicability_") and k not in ("applicability_assessed", "applicability_not_assessed")},
@@ -189,27 +194,34 @@ def _safety_screening(models: dict, screening: dict, ranking: dict, sequence: st
     }
 
 
-def _chemistry(candidate: dict, screening: dict) -> dict:
+def _chemistry(candidate: dict, screening: dict, *, saved_only: bool = False) -> dict:
     """Mass, terminal state and the predicted liabilities with their residue positions. A peptide saved without a mass (a designed peptide from an earlier run) gets it computed here from the
     sequence. Measured chemical stability and protease susceptibility are not part of the liabilities: the first is not measured, the second is the gut-protease section."""
     seq = candidate["sequence"]
     stored = candidate.get("mono_mass") is not None
-    try:
-        mono, avg = (candidate["mono_mass"], candidate["avg_mass"]) if stored else (round(masses.mono_mass(seq), 5), masses.avg_mass(seq))
-    except KeyError:
-        mono = avg = None
     names = [n for n in (screening.get("liabilities") or "").split(";") if n]
+    if saved_only:
+        mono, avg = candidate.get("mono_mass"), candidate.get("avg_mass")
+        notes = candidate.get("chemistry_notes")
+        liabilities = [{"name": n, "text": LIABILITY_TEXT.get(n, n.replace("_", " ")), "sites": None} for n in names]
+    else:
+        try:
+            mono, avg = (candidate["mono_mass"], candidate["avg_mass"]) if stored else (round(masses.mono_mass(seq), 5), masses.avg_mass(seq))
+        except KeyError:
+            mono = avg = None
+        notes = candidate.get("chemistry_notes") or masses.chemistry_notes(seq)
+        liabilities = liability_sites(names, seq)
     return {"monoisotopic_mass_da": mono, "average_mass_da": avg,
             "mass_source": "calculated in the pipeline" if stored else "calculated for this report from the sequence" if mono is not None else "not available",
             "terminal_modifications": "none: free N- and C-termini, linear peptide (the mass assumes this)",
-            "chemistry_notes": candidate.get("chemistry_notes") or masses.chemistry_notes(seq),
-            "predicted_liabilities": liability_sites(names, seq),
+            "chemistry_notes": notes,
+            "predicted_liabilities": liabilities,
             "predicted_liabilities_meaning": "Predicted from the sequence by pattern rules; none is measured.",
             "measured_chemical_stability": "Not measured: no stability data enter this pipeline.",
             "protease_susceptibility": "Predicted separately: see the cleavage by gut proteases."}
 
 
-def build_dossier(candidate: dict, review: dict | None = None, run_summary: dict | None = None) -> FoodDossier:
+def build_dossier(candidate: dict, review: dict | None = None, run_summary: dict | None = None, *, saved_only: bool = False) -> FoodDossier:
     """`candidate` is one row of the ranked-candidates file; `review` is the biology lead's current decision on it, if any."""
     preds = candidate.get("predictions") or {}
     screening, ranking, cleavage, generation = preds.get("screening") or {}, preds.get("ranking") or {}, preds.get("cleavage") or {}, preds.get("generation") or {}
@@ -248,12 +260,16 @@ def build_dossier(candidate: dict, review: dict | None = None, run_summary: dict
                    "objectives": [{"name": o, "value": ranking.get(o, screening.get(o))} for o in objectives] if objectives else None,
                    "meaning": "Rank is the order in which the Pareto selection took the peptide. Pareto front 1 means no peptide of the pool beats it on every objective. The shortlist position is "
                               "separate: the shortlist is taken from the ranked list by its own rule. Every objective is 0 to 1, higher is the favourable outcome."}
+    if saved_only:
+        reachable = cleavage.get("pepsin_reachable_bonds")
+    else:
+        reachable = f"{pepsin_reachable_bonds(length)} of {max(length - 1, 0)} internal bonds"
     gut = {"uncut_bond_fraction": cleavage.get("uncut_bond_fraction"), "statement": cleavage.get("statement") or UNCUT_BOND_FRACTION_STATEMENT,
            "cut_sites_per_protease": {k.removeprefix("cleave_").removesuffix("_sites"): v for k, v in cleavage.items() if k.startswith("cleave_") and k.endswith("_sites")},
            "predicted_cleavage_positions": cleavage.get("cleavage_positions") or {},
            "positions_meaning": "Position p means the bond between residue p and residue p + 1 is cut by that protease's rule.",
            "rules": cleavage.get("rules"), "method": cleavage.get("method"),
-           "pepsin_reachable_bonds": f"{pepsin_reachable_bonds(length)} of {max(length - 1, 0)} internal bonds",
+           "pepsin_reachable_bonds": reachable,
            "note": "The pepsin rule cannot cut the two bonds nearest each end, so a short peptide's uncut-bond fraction is overstated for pepsin."}
     review = review or {}
     decision = review.get("decision")
@@ -265,7 +281,8 @@ def build_dossier(candidate: dict, review: dict | None = None, run_summary: dict
         properties={**_pick(screening, ["length", "net_charge_pH7_4", "isoelectric_point", "gravy", "hydrophobic_fraction", "aromaticity", "liabilities", "n_liabilities"]),
                     **_pick(candidate, ["mono_mass", "avg_mass", "chemistry_notes"])},
         digestion=digestion, provenance=provenance, checks=checks,
-        safety_screening=_safety_screening(models, screening, ranking, candidate["sequence"]), chemistry=_chemistry(candidate, screening), ranking=run_ranking, ranking_summary=run_summary or {},
+        safety_screening=_safety_screening(models, screening, ranking, candidate["sequence"], saved_only=saved_only),
+        chemistry=_chemistry(candidate, screening, saved_only=saved_only), ranking=run_ranking, ranking_summary=run_summary or {},
         screening={"models": models, "model_outputs": model_outputs(models), "score_meaning": {n: MODEL_SCORE_MEANING[n][1] for n in models if n in MODEL_SCORE_MEANING},
                    "developability_meaning": DEVELOPABILITY_MEANING, "predictions_not_run": [n for n in (ranking.get("predictions_not_run") or "").split(";") if n],
                    **_pick(ranking, ["safety", "safety_basis", "developability", "developability_basis", "developability_flagged_models",
@@ -477,23 +494,24 @@ CAP_RULE = ("After the picks, the first peptide in pick order that takes a seque
             "until nothing is over a cap.")
 
 
-def stage_rows(audit: list[dict]) -> list[dict]:
+def stage_rows(audit: list[dict], *, stage_labels=STAGE_LABEL, reason_labels=REASON_LABEL) -> list[dict]:
     """One row per candidate stage of the run, from the audit log: how many came in, how many went out, and why the others were removed."""
     rows = []
     for a in audit:
         if a.get("kind") != "candidate_stage":
             continue
-        rows.append({"stage": a["stage"], "label": STAGE_LABEL.get(a["stage"], a["stage"]), "n_in": a.get("n_in"), "n_out": a.get("n_out"),
-                     "removed": {REASON_LABEL.get(k, k): v for k, v in (a.get("rejection_reasons") or {}).items()}})
+        rows.append({"stage": a["stage"], "label": stage_labels.get(a["stage"], a["stage"]), "n_in": a.get("n_in"), "n_out": a.get("n_out"),
+                     "removed": {reason_labels.get(k, k): v for k, v in (a.get("rejection_reasons") or {}).items()}})
     return rows
 
 
-def ranking_summary(report: dict, audit: list[dict], n_shortlisted: int | None = None) -> dict:
+def ranking_summary(report: dict, audit: list[dict], n_shortlisted: int | None = None, *,
+                    stage_labels=STAGE_LABEL, reason_labels=REASON_LABEL) -> dict:
     """What the results route and the reports say about how the ranking was made. A value an older run did not record is None, never a guess."""
     rules, gate, facts = report.get("rules") or {}, report.get("gate") or {}, report.get("facts") or {}
-    stages = stage_rows(audit)
+    stages = stage_rows(audit, stage_labels=stage_labels, reason_labels=reason_labels)
     s05 = next((s for s in stages if s["stage"] == "s05_food_screening"), None)
-    cut = REASON_LABEL[CUT_TO_MODEL_POOL]
+    cut = reason_labels[CUT_TO_MODEL_POOL]
     return {
         "stages": stages,
         "ranked": next((s["n_out"] for s in stages if s["stage"] == "s07_food_ranking_decision"), None),

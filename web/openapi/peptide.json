@@ -31,6 +31,609 @@
         "title": "ActualYield",
         "type": "object"
       },
+      "ArchivedFoodDossier": {
+        "description": "The evidence and controls that belonged to the archived report schema.",
+        "properties": {
+          "assay_plan": {
+            "additionalProperties": true,
+            "title": "Assay Plan",
+            "type": "object"
+          },
+          "chemistry": {
+            "additionalProperties": true,
+            "description": "Mass and terminal state, the predicted liabilities with their residue positions, and what is not measured. Predicted liabilities, measured chemical stability and protease susceptibility are separate.",
+            "title": "Chemistry",
+            "type": "object"
+          },
+          "comparison_materials": {
+            "additionalProperties": true,
+            "description": "Parent proteins and reference peptides to compare with.",
+            "title": "Comparison Materials",
+            "type": "object"
+          },
+          "controls": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "digestion": {
+            "additionalProperties": true,
+            "description": "Whether it is predicted or observed, and whether it is a final or an intermediate digestion product.",
+            "title": "Digestion",
+            "type": "object"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "evidence_class": {
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "gut_stability": {
+            "additionalProperties": true,
+            "title": "Gut Stability",
+            "type": "object"
+          },
+          "length": {
+            "title": "Length",
+            "type": "integer"
+          },
+          "limitations": {
+            "default": "",
+            "title": "Limitations",
+            "type": "string"
+          },
+          "material_class": {
+            "default": "peptide",
+            "title": "Material Class",
+            "type": "string"
+          },
+          "not_established": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Established",
+            "type": "array"
+          },
+          "origin_type": {
+            "title": "Origin Type",
+            "type": "string"
+          },
+          "peptide_id": {
+            "title": "Peptide Id",
+            "type": "string"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
+          "provenance": {
+            "additionalProperties": true,
+            "description": "Parents, digestion path, clusters, and the template and guide of a designed peptide.",
+            "title": "Provenance",
+            "type": "object"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "ranking": {
+            "additionalProperties": true,
+            "description": "Computational rank, Pareto front and shortlist position kept apart, with the peptide's value on each objective the run used.",
+            "title": "Ranking",
+            "type": "object"
+          },
+          "ranking_summary": {
+            "additionalProperties": true,
+            "description": "How the run narrowed its candidates (the same for every peptide of a run): see the results route.",
+            "title": "Ranking Summary",
+            "type": "object"
+          },
+          "review": {
+            "additionalProperties": true,
+            "description": "The biology lead's decision and reason; empty until they decide.",
+            "title": "Review",
+            "type": "object"
+          },
+          "safety_screening": {
+            "additionalProperties": true,
+            "description": "Predicted IgE binding as its own risk, the other safety models, sequence liabilities, missing predictions and applicability limits.",
+            "title": "Safety Screening",
+            "type": "object"
+          },
+          "screening": {
+            "additionalProperties": true,
+            "description": "Per model: score, label, applicability, detail; the safety and developability objectives and their basis.",
+            "title": "Screening",
+            "type": "object"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "string"
+          },
+          "shortlist_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shortlist Position"
+          },
+          "status": {
+            "default": "proposed: biology lead must approve the shortlist, assay concentrations and controls",
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Why the peptide ranks where it does.",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "peptide_id",
+          "sequence",
+          "length",
+          "rank",
+          "origin_type",
+          "evidence_class",
+          "summary",
+          "evidence",
+          "controls"
+        ],
+        "title": "ArchivedFoodDossier",
+        "type": "object"
+      },
+      "ArchivedFoodPeptide": {
+        "properties": {
+          "any_parent_allergen_source": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True if a parent is an allergen source, false if none is, null if unknown.",
+            "title": "Any Parent Allergen Source"
+          },
+          "applicability": {
+            "additionalProperties": true,
+            "description": "Per dimension and overall, worst case; read before the scores.",
+            "title": "Applicability",
+            "type": "object"
+          },
+          "cleavage": {
+            "additionalProperties": true,
+            "description": "Cut sites per protease from the Expasy rules: counts, the predicted positions per protease, the uncut-bond fraction and a statement of what it does not measure.",
+            "title": "Cleavage",
+            "type": "object"
+          },
+          "digestion_product_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FINAL_PRODUCT or INTERMEDIATE_PRODUCT for a digestion-derived peptide; null for a designed peptide.",
+            "title": "Digestion Product Type"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "evidence_class": {
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "glp1_classifier_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Glp1 Classifier Status"
+          },
+          "glp1_gate_passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the GLP-1 gate passed: the GLP-1 activity model calls the peptide active, in its scope. The model is a prediction and is not validated.",
+            "title": "Glp1 Gate Passed"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "limitations": {
+            "default": "",
+            "title": "Limitations",
+            "type": "string"
+          },
+          "models": {
+            "additionalProperties": true,
+            "description": "Per screening model: score, label, applicability, detail. A model that did not run is absent and named in `predictions_not_run`.",
+            "title": "Models",
+            "type": "object"
+          },
+          "objective_values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "The peptide's value on each objective the run used (0 to 1, higher is the favourable outcome; for a model it is the ranking value, not the model's own output). Empty when the run did not record its objectives.",
+            "title": "Objective Values",
+            "type": "object"
+          },
+          "origin_type": {
+            "title": "Origin Type",
+            "type": "string"
+          },
+          "parent_clusters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parent Clusters",
+            "type": "array"
+          },
+          "parent_summary": {
+            "additionalProperties": true,
+            "description": "Counts for `parents`: `n_origins` (entries in `parents`), `n_proteins` (distinct proteins), `n_clusters` and `clusters` (`cluster`, `source`, `n_proteins`; largest first, then by name), `n_proteins_without_cluster` (proteins the run's cluster file does not list), and the distinct `pathways` and `food_sources`. For a designed peptide it counts its template's parents.",
+            "title": "Parent Summary",
+            "type": "object"
+          },
+          "parents": {
+            "description": "Every protein the peptide comes from, with position, pathway, enzymes and pH. For a designed peptide they are its template's parents (see `parents_are_template`).",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parents",
+            "type": "array"
+          },
+          "parents_are_template": {
+            "default": false,
+            "description": "True for a designed peptide (SYNTHETIC_DESIGN): `parents` are the proteins of the template fragment it was edited from; the designed sequence does not occur in them as written.",
+            "title": "Parents Are Template",
+            "type": "boolean"
+          },
+          "pareto_front": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pareto front of the peptide in the model-stage pool (1: no pooled peptide beats it on every objective). Separate from rank and shortlist_position.",
+            "title": "Pareto Front"
+          },
+          "predictions_not_run": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Predictions Not Run",
+            "type": "array"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "rationale": {
+            "default": "",
+            "title": "Rationale",
+            "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The biology lead's current decision on this peptide (decision, reason, reviewer, decided_at); null until they decide. It never changes the rank.",
+            "title": "Review"
+          },
+          "scores": {
+            "additionalProperties": true,
+            "description": "Objectives the ranking compared: safety (the safety models other than IgE binding), developability, digestion_plausibility, uncut_bond_fraction, coverage. uncut_bond_fraction does not measure survival in the gut.",
+            "title": "Scores",
+            "type": "object"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "string"
+          },
+          "shortlist_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Position in the biology shortlist; null when the peptide is not on it.",
+            "title": "Shortlist Position"
+          },
+          "shortlist_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the peptide is on the shortlist or not: left off (a model calls it unfavourable), skipped (3 peptides of its parent family are already listed, a near-duplicate or the designed-peptide limit) or not needed (list full).",
+            "title": "Shortlist Reason"
+          }
+        },
+        "required": [
+          "id",
+          "sequence",
+          "rank",
+          "origin_type",
+          "evidence_class",
+          "evidence"
+        ],
+        "title": "ArchivedFoodPeptide",
+        "type": "object"
+      },
+      "ArchivedFoodProtein": {
+        "properties": {
+          "accession": {
+            "title": "Accession",
+            "type": "string"
+          },
+          "allergen_source": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allergen Source"
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "food_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Food Source"
+          },
+          "length": {
+            "title": "Length",
+            "type": "integer"
+          },
+          "protein_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein Family"
+          },
+          "protein_id": {
+            "title": "Protein Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "protein_id",
+          "accession",
+          "length",
+          "food_source",
+          "allergen_source",
+          "cluster",
+          "protein_family"
+        ],
+        "title": "ArchivedFoodProtein",
+        "type": "object"
+      },
+      "ArchivedFoodProteinsResponse": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "proteins": {
+            "items": {
+              "$ref": "#/components/schemas/ArchivedFoodProtein"
+            },
+            "title": "Proteins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "proteins"
+        ],
+        "title": "ArchivedFoodProteinsResponse",
+        "type": "object"
+      },
+      "ArchivedFoodResults": {
+        "properties": {
+          "archive_format": {
+            "const": "food-v1",
+            "default": "food-v1",
+            "title": "Archive Format",
+            "type": "string"
+          },
+          "clusters": {
+            "additionalProperties": true,
+            "description": "How each protein's cluster was assigned: the number of proteins per source (family, sequence or protein_id).",
+            "title": "Clusters",
+            "type": "object"
+          },
+          "controls": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "digestion_warnings": {
+            "description": "Where the digestion run again disagrees with a recorded origin of a ranked peptide; a warning only, it never fails a run.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Digestion Warnings",
+            "type": "array"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "title": "Facts",
+            "type": "object"
+          },
+          "gate": {
+            "additionalProperties": true,
+            "description": "GLP-1 gate and diversity report of the selection, including any shortfall.",
+            "title": "Gate",
+            "type": "object"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "library": {
+            "additionalProperties": true,
+            "title": "Library",
+            "type": "object"
+          },
+          "n_final": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Final"
+          },
+          "peptides": {
+            "items": {
+              "$ref": "#/components/schemas/ArchivedFoodPeptide"
+            },
+            "title": "Peptides",
+            "type": "array"
+          },
+          "pipeline": {
+            "const": "food",
+            "default": "food",
+            "title": "Pipeline",
+            "type": "string"
+          },
+          "protein_qc": {
+            "description": "Upload records that did not become a protein (an error drops a record, a warning names a duplicate sequence that was left out): record position, protein_id (always null), severity, code, message and the record's FASTA header.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Protein Qc",
+            "type": "array"
+          },
+          "provenance": {
+            "additionalProperties": true,
+            "description": "Outcome of the provenance check of the final peptides: how many were checked and any issue. A run with an issue fails, so it is normally empty.",
+            "title": "Provenance",
+            "type": "object"
+          },
+          "ranking_summary": {
+            "additionalProperties": true,
+            "description": "How the run narrowed its candidates: the stage counts, the hard rules and what they removed, the objectives, the selection and tie-break rules, the GLP-1 gate and the caps, with the peptides each dropped. A value an older run did not record is null.",
+            "title": "Ranking Summary",
+            "type": "object"
+          },
+          "review_gate": {
+            "additionalProperties": true,
+            "description": "The biological approval gate: its status, the approved, on-hold, rejected and pending shortlisted peptides, and the rule that ranks are never changed by the review.",
+            "title": "Review Gate",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "shortlist": {
+            "items": {
+              "$ref": "#/components/schemas/ArchivedFoodPeptide"
+            },
+            "title": "Shortlist",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "run_id",
+          "status",
+          "peptides",
+          "shortlist",
+          "controls",
+          "library"
+        ],
+        "title": "ArchivedFoodResults",
+        "type": "object"
+      },
       "AssayContext": {
         "additionalProperties": false,
         "description": "Biology fields for glp1_secretion and cell_viability.",
@@ -2263,6 +2866,15 @@
             "title": "Job Id",
             "type": "string"
           },
+          "legacy_assay_results": {
+            "description": "Original observations from assays.json, grouped by peptide in save order.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Legacy Assay Results",
+            "type": "array"
+          },
           "peptide_id": {
             "anyOf": [
               {
@@ -2293,6 +2905,40 @@
           "experiment"
         ],
         "title": "FoodAssayDataSaved",
+        "type": "object"
+      },
+      "FoodAssayResultsResponse": {
+        "properties": {
+          "assay_results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Assay Results",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "peptide_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peptide Id"
+          }
+        },
+        "required": [
+          "job_id",
+          "peptide_id",
+          "assay_results"
+        ],
+        "title": "FoodAssayResultsResponse",
         "type": "object"
       },
       "FoodAssaySummaryResponse": {
@@ -7844,7 +8490,7 @@
     },
     "/api/v1/jobs/food/{job_id}/assay-data": {
       "get": {
-        "description": "The experiments stored for the run, or for one peptide when `peptide_id` is given; empty before any is saved.",
+        "description": "Read saved experiments. Runs without assay_data.json expose their original archived observations.",
         "operationId": "get_food_assay_data_api_v1_jobs_food__job_id__assay_data_get",
         "parameters": [
           {
@@ -7982,6 +8628,62 @@
         "summary": "Get Food Assay Data Summary"
       }
     },
+    "/api/v1/jobs/food/{job_id}/assay-results": {
+      "get": {
+        "description": "Read original observations from the archived assay-results contract.",
+        "operationId": "get_food_assay_results_api_v1_jobs_food__job_id__assay_results_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "peptide_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Peptide Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodAssayResultsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Assay Results"
+      }
+    },
     "/api/v1/jobs/food/{job_id}/cancel": {
       "post": {
         "description": "Stop a running food job. `cancelling` while it winds down, `failed` when it had already ended; the status route then reads `cancelled`.",
@@ -8024,7 +8726,7 @@
     },
     "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/assay-data": {
       "post": {
-        "description": "Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement\nis an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the\nmodel's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;\n409 when the file kept changing while saving.",
+        "description": "Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement\nis an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the\nmodel's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;\n409 for an archived-only run or when the file kept changing while saving.",
         "operationId": "post_food_assay_data_api_v1_jobs_food__job_id__candidates__peptide_id__assay_data_post",
         "parameters": [
           {
@@ -8125,7 +8827,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FoodDossier"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ArchivedFoodDossier"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FoodDossier"
+                    }
+                  ],
+                  "title": "Response Get Food Dossier Api V1 Jobs Food  Job Id  Dossiers  Peptide Id  Get"
                 }
               }
             },
@@ -8303,7 +9013,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FoodRunProteinsResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FoodRunProteinsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ArchivedFoodProteinsResponse"
+                    }
+                  ],
+                  "title": "Response Get Food Run Proteins Api V1 Jobs Food  Job Id  Proteins Get"
                 }
               }
             },
@@ -8343,7 +9061,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FoodJobResultsResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FoodJobResultsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ArchivedFoodResults"
+                    }
+                  ],
+                  "title": "Response Get Food Job Results Api V1 Jobs Food  Job Id  Results Get"
                 }
               }
             },

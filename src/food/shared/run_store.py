@@ -133,6 +133,49 @@ def restore_candidate_entities(candidates: list[dict], run_dir: str) -> list[dic
     return candidates
 
 
+_ARCHIVED_RANKED = "candidates/s07_food_ranking_decision.jsonl"
+
+
+def uses_legacy_candidates(run_dir: str) -> bool:
+    """Select the archive reader only when this run has no current ranked store."""
+    if storage.exists(storage.join(run_dir, PEPTIDES_FILE)):
+        return False
+    if storage.exists(storage.join(run_dir, _ARCHIVED_RANKED)):
+        return True
+    # A missing part of a current store must not be hidden by a generic final snapshot.
+    if any(storage.exists(storage.join(run_dir, f)) for f in (PEPTIDE_ORIGINS_FILE, PROTEINS_FILE)):
+        return False
+    path = storage.join(run_dir, "candidates_final.json")
+    if not storage.exists(path):
+        return False
+    rows = json.loads(storage.read_text(path))
+    # Other pipelines use this filename too. An empty snapshot alone has no format identity.
+    return isinstance(rows, list) and bool(rows) and all(
+        isinstance(row, dict) and "origin_type" in row and "evidence_class" in row
+        and "ranking" in (row.get("predictions") or {}) for row in rows
+    )
+
+
+def read_archived_candidates(run_dir: str) -> list[dict]:
+    """Rejoin the archived ranking, observations and model rows in their saved order."""
+    if storage.exists(storage.join(run_dir, _ARCHIVED_RANKED)):
+        rows = _read_jsonl(run_dir, _ARCHIVED_RANKED)
+    else:
+        rows = json.loads(storage.read_text(storage.join(run_dir, "candidates_final.json")))
+    by_id = {row["id"]: row.setdefault("predictions", {}) for row in rows}
+    restore_entities(run_dir, by_id)
+    for evidence in _read_jsonl(run_dir, "evidence_matches.jsonl"):
+        if evidence["peptide_id"] in by_id:
+            screening = by_id[evidence["peptide_id"]].setdefault("screening", {})
+            for key, value in evidence.items():
+                if key != "peptide_id":
+                    screening.setdefault(key, value)
+    for ranking in _read_jsonl(run_dir, "ranking_results.jsonl"):
+        if ranking["peptide_id"] in by_id:
+            by_id[ranking["peptide_id"]].setdefault("ranking", ranking)
+    return rows
+
+
 def write_run(run_dir: str, run: FoodRun) -> None:
     storage.write_text(storage.join(run_dir, RUN_FILE), run.model_dump_json())
 

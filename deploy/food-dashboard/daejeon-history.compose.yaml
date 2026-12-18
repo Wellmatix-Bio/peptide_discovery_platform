@@ -1,0 +1,48 @@
+# Apply over the existing protected Food Compose project. Keep the checkout at a stable path.
+services:
+  api:
+    environment:
+      PYTHONPYCACHEPREFIX: /tmp/food-saved-history-pyc
+    volumes:
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/src/backend/api_e2e/api.py
+        target: /app/src/backend/api_e2e/api.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/src/food/shared/run_store.py
+        target: /app/src/food/shared/run_store.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/src/food/shared/dossier.py
+        target: /app/src/food/shared/dossier.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/src/food/shared/dossier_pdf.py
+        target: /app/src/food/shared/dossier_pdf.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/src/food/shared/archived_dossier.py
+        target: /app/src/food/shared/archived_dossier.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/src/food/shared/archived_dossier_pdf.py
+        target: /app/src/food/shared/archived_dossier_pdf.py
+        read_only: true
+        bind: {create_host_path: false}
+  dashboard:
+    volumes:
+      - type: bind
+        source: ${FOOD_UPDATE_CHECKOUT:?}/deploy/food-dashboard/index.html
+        target: /usr/share/nginx/html/index.html
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FOOD_UPDATE_GATEWAY:?Set the staged copy of the protected Food gateway}
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind: {create_host_path: false}

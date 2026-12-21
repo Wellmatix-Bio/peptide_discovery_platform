@@ -21,6 +21,12 @@ IMAGE = "us-central1-docker.pkg.dev/test/repo/worker-food:1"
 JOB = "projects/123/locations/us-central1/customJobs/987654321"
 FASTA = ">P1 whey beta-lactoglobulin\nVAGTWYSLAMAASDISLLDAQSAPLR\n>P2 casein\nFFVAPFPEVFGK\n>BAD1 bad\nAXB\n"
 BODY = {"request_id": "req-1", "fasta": FASTA, "food_source": "Whey", "allergen_source": True}
+CONDITION = {"pathway": "gastric_to_intestinal", "stages": [{"ph": 2, "temperature_c": 37, "time_min": 60}, {"ph": 7.5, "temperature_c": 37, "time_min": 120}], "enzyme_ratio_pct": 1, "protein_concentration_g_per_l": 50}
+
+
+def with_workspace(body: dict, workspace: str) -> dict:
+    """The request for a workspace: a hydrolysate request carries conditions, a purified-peptide request none."""
+    return {**body, "workspace": workspace} | ({"conditions": [CONDITION]} if workspace == "hydrolysate" else {})
 
 
 @pytest.fixture
@@ -84,6 +90,63 @@ def test_a_retry_returns_the_first_job_without_submitting_another(service):
     first = client.post(f"{BASE}/create", json=BODY).json()
     second = client.post(f"{BASE}/create", json=BODY).json()
     assert second["job_id"] == first["job_id"] and len(client.created) == 1
+
+
+def test_the_workspace_defaults_to_purified_peptide_and_is_stored_and_echoed(service):
+    client, objects, _, _ = service
+    for workspace in (None, "hydrolysate"):
+        body = with_workspace({**BODY, "request_id": f"req-{workspace}"}, workspace) if workspace else {**BODY, "request_id": "req-None"}
+        response = client.post(f"{BASE}/create", json=body)
+        assert response.status_code == 202, response.text
+        config = FoodRunConfig.model_validate_json(objects["gs://test/artifacts/runs/987654321/config.json"])
+        assert response.json()["workspace"] == config.workspace == (workspace or "purified_peptide")
+
+
+def test_a_retry_with_the_same_workspace_returns_the_first_job_without_submitting_another(service):
+    client, _, _, _ = service
+    body = with_workspace(BODY, "hydrolysate")
+    first, second = client.post(f"{BASE}/create", json=body), client.post(f"{BASE}/create", json=body)
+    assert first.status_code == second.status_code == 202 and second.json()["job_id"] == first.json()["job_id"] and len(client.created) == 1
+    assert second.json()["workspace"] == "hydrolysate"
+
+
+def test_the_default_and_an_explicit_purified_peptide_are_the_same_request(service):
+    client, *_ = service
+    first = client.post(f"{BASE}/create", json=BODY).json()
+    second = client.post(f"{BASE}/create", json={**BODY, "workspace": "purified_peptide"}).json()
+    assert second["job_id"] == first["job_id"] and len(client.created) == 1
+
+
+@pytest.mark.parametrize("first,second", [("purified_peptide", "hydrolysate"), ("hydrolysate", "purified_peptide")])
+def test_a_request_id_reused_for_another_workspace_is_refused_and_starts_no_second_job(service, first, second):
+    client, objects, _, _ = service
+    assert client.post(f"{BASE}/create", json=with_workspace(BODY, first)).status_code == 202
+    response = client.post(f"{BASE}/create", json=with_workspace(BODY, second))
+    assert response.status_code == 409 and "different request" in response.json()["detail"] and len(client.created) == 1
+    assert json.loads(objects[FOLDER + "config.json"])["workspace"] == first  # the first run's config is not overwritten
+
+
+def test_the_same_request_with_a_different_condition_is_another_request(service):
+    client, *_ = service
+    other = {**CONDITION, "enzyme_ratio_pct": 2}
+    assert client.post(f"{BASE}/create", json=with_workspace(BODY, "hydrolysate")).status_code == 202
+    response = client.post(f"{BASE}/create", json={**with_workspace(BODY, "hydrolysate"), "conditions": [other]})
+    assert response.status_code == 409 and len(client.created) == 1
+
+
+def test_the_conditions_are_stored_in_the_workers_config_and_their_ids_echoed(service):
+    client, objects, _, _ = service
+    response = client.post(f"{BASE}/create", json=with_workspace(BODY, "hydrolysate"))
+    assert response.status_code == 202, response.text
+    config = FoodRunConfig.model_validate_json(objects["gs://test/artifacts/runs/987654321/config.json"])
+    assert [c.id for c in config.conditions] == response.json()["condition_ids"] and len(config.conditions) == 1
+    assert client.post(f"{BASE}/create", json={**BODY, "request_id": "req-p"}).json()["condition_ids"] == []
+
+
+def test_an_unknown_workspace_is_a_422_before_anything_is_submitted(service):
+    client, objects, _, _ = service
+    assert client.post(f"{BASE}/create", json={**BODY, "workspace": "cosmetic"}).status_code == 422
+    assert client.created == [] and not any(k.startswith("gs://test/artifacts") for k in objects)
 
 
 FOLDER = "gs://test/artifacts/requests/food/req-1/"
@@ -360,8 +423,8 @@ def test_status_through_the_food_route_reconciles_the_worker_and_vertex(service)
     client, objects, _, job = service
     path = f"{BASE}/{JOB}/status"
     assert client.get(path).json()["run_state"] == "submitted"
-    objects["gs://test/artifacts/runs/987654321/results.json"] = json.dumps({"status": "running", "stage": "s05_food_screening"})
-    assert (client.get(path).json()["run_state"], client.get(path).json()["stage"]) == ("running", "s05_food_screening")
+    objects["gs://test/artifacts/runs/987654321/results.json"] = json.dumps({"status": "running", "stage": "food_screening"})
+    assert (client.get(path).json()["run_state"], client.get(path).json()["stage"]) == ("running", "food_screening")
     objects["gs://test/artifacts/runs/987654321/results.json"] = json.dumps({"status": "success", "n_final": 25})
     job.state.name = "JOB_STATE_SUCCEEDED"
     assert client.get(path).json()["run_state"] == "succeeded"
@@ -407,7 +470,7 @@ def local(monkeypatch, tmp_path):
 def test_local_cancel_stops_the_process_and_the_status_then_reads_cancelled(local):
     client, tmp_path = local
     body = client.post(f"{BASE}/create", json=BODY).json()
-    (tmp_path / "runs" / body["job_id"].rsplit("/", 1)[-1] / "results.json").write_text(json.dumps({"status": "running", "stage": "s05_food_screening"}))
+    (tmp_path / "runs" / body["job_id"].rsplit("/", 1)[-1] / "results.json").write_text(json.dumps({"status": "running", "stage": "food_screening"}))
     assert client.get(f"{BASE}/{body['job_id']}/status").json()["run_state"] == "running"
     assert client.post(f"{BASE}/{body['job_id']}/cancel").json()["status"] == "cancelling"
     assert client.get(f"{BASE}/{body['job_id']}/status").json()["run_state"] == "cancelled"

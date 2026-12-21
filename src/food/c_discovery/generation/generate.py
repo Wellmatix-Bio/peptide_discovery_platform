@@ -5,7 +5,7 @@ from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
-from food.b_digestion.engine import peptide_id
+from food.b_digestion.purified_peptide.engine import peptide_id
 from ..evidence import EvidenceLookup
 from ..ranking.ranking import diverse_shortlist
 from ..screening.screening import physchem

@@ -1,7 +1,7 @@
 """Gut stability (s06): where pepsin, trypsin and chymotrypsin cut a peptide. The Expasy PeptideCutter rules, no model."""
 from __future__ import annotations
 
-from food.b_digestion.rules import BUILTIN_ENZYMES
+from food.b_digestion.purified_peptide.rules import BUILTIN_ENZYMES
 
 from . import settings
 

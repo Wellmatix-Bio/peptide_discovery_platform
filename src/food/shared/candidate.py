@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Literal
 
-from pydantic import BaseModel, Field, computed_field, model_validator
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-from food.b_digestion import masses
+from food.b_digestion.hydrolysate.condition import HydrolysisCondition
+from food.b_digestion.hydrolysate.masses import molecular_weight
+from food.b_digestion.purified_peptide import masses
 from schemas.candidate import Candidate
 
 OriginType = Literal["DIGESTION_DERIVED", "SYNTHETIC_DESIGN", "LITERATURE_KNOWN"]
@@ -77,7 +81,7 @@ class ParentOrigin(BaseModel):
     c_term: str = ""
     is_limit_product: bool | None = None
     degree_of_hydrolysis: float | None = Field(default=None, ge=0, le=1)  # of the parent protein by this pathway: its cut bonds over all its bonds, once every stage has run; the same on every origin of the pair, a theoretical ceiling (no kinetics)
-    #: The digestion run again for this origin (food/b_digestion/explain.py): the stages with their enzymes and pH, the cut on each side with its flanking residues, the cuts still inside it,
+    #: The digestion run again for this origin (food/b_digestion/purified_peptide/explain.py): the stages with their enzymes and pH, the cut on each side with its flanking residues, the cuts still inside it,
     #: and final or intermediate. For a designed peptide it describes the template fragment. None for runs made before it existed.
     digestion_detail: dict | None = None
 
@@ -90,7 +94,7 @@ class ParentOrigin(BaseModel):
 class FoodPeptideCandidate(Candidate):
     id: str = Field(
         pattern=r"^PEP-[0-9A-F]{12}$"
-    )  # PEP- and the first 12 hex digits of the sequence's SHA-256, in capitals (food/b_digestion/engine.py peptide_id)
+    )  # PEP- and the first 12 hex digits of the sequence's SHA-256, in capitals (food/b_digestion/purified_peptide/engine.py peptide_id)
     origin_type: OriginType
     evidence_class: EvidenceClass = "THEORETICAL"
     material_class: MaterialClass = "peptide"
@@ -142,3 +146,66 @@ class FoodPeptideCandidate(Candidate):
     def avg_mass(self) -> float:
         """Average mass of the linear peptide with free ends, in Da."""
         return masses.avg_mass(self.sequence)
+
+
+class HydrolysateCandidate(BaseModel):
+    """Result of a simulated hydrolysis; expected abundances are per parent molecule."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
+
+    protein: str = Field(description="Original (intact) protein sequence")
+    bond_probabilities: np.ndarray = Field(
+        description="Final cumulative cleavage probability of each peptide bond; "
+        "length len(protein) - 1, entry i is the bond after residue i"
+    )
+    stage_dh: list[float] = Field(
+        description="Cumulative degree of hydrolysis (0-1) after each stage"
+    )
+    copies: dict[str, float] = Field(
+        description="Expected copies per parent molecule of each fragment sequence "
+        "(identical sequences aggregated; fractional values are population averages)"
+    )
+
+    @property
+    def degree_of_hydrolysis(self) -> float:
+        return self.stage_dh[-1]
+
+    def molar_fractions(self) -> dict[str, float]:
+        total = sum(self.copies.values())
+        return {s: n / total for s, n in self.copies.items()}
+
+    def mass_fractions(self) -> dict[str, float]:
+        mass = {s: n * molecular_weight(s) for s, n in self.copies.items()}
+        total = sum(mass.values())
+        return {s: m / total for s, m in mass.items()}
+
+    def length_distribution(self) -> dict[int, float]:
+        """Expected copies per parent molecule by peptide length."""
+        out: dict[int, float] = defaultdict(float)
+        for s, n in self.copies.items():
+            out[len(s)] += n
+        return dict(sorted(out.items()))
+
+    def mw_distribution(self, bin_width: float = 500.0) -> dict[float, float]:
+        """Mass fraction by molecular-weight bin, keyed by the bin's lower edge (Da)."""
+        out: dict[float, float] = defaultdict(float)
+        for s, f in self.mass_fractions().items():
+            out[bin_width * (molecular_weight(s) // bin_width)] += f
+        return dict(sorted(out.items()))
+
+    def yield_of(self, peptide: str) -> float:
+        """Expected copies of a peptide per parent molecule."""
+        return self.copies.get(peptide, 0.0)
+
+
+class FoodHydrolysateCandidate(Candidate):
+    """One (protein, hydrolysis condition) pair as it moves through the hydrolysate pipeline. `sequence` is the parent protein; `hydrolysate` is its simulated composition once the simulation has run."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    substrate_id: str
+    accession: str = ""
+    food_source: str = ""
+    allergen_source: bool | None = None  # True / False when the library or the run says so, None when not established
+    condition: HydrolysisCondition
+    hydrolysate: HydrolysateCandidate | None = Field(default=None, exclude=True)  # the composition is large: it is saved on its own, not inside every snapshot

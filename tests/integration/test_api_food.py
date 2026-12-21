@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api_e2e import api
+from food.b_digestion.hydrolysate.condition import HydrolysisCondition
 from food.pipeline.run_config import FoodRunConfig
 from food.shared.module_entities import Protein, ProteinQCIssue
 from food.shared.run_store import read_protein_qc_issues, read_ranked_peptides, write_protein_qc_issues, write_proteins, write_ranked_peptides
@@ -23,6 +24,12 @@ def ranked_lines(run_dir) -> list[str]:
 
 def save_ranked(run_dir, rows: list[dict]) -> None:
     write_ranked_peptides(str(run_dir), rows)
+CONDITION = {
+    "pathway": "gastric_to_intestinal",
+    "stages": [{"ph": 2, "temperature_c": 37, "time_min": 60}, {"ph": 7.5, "temperature_c": 37, "time_min": 120}],
+    "enzyme_ratio_pct": 1,
+    "protein_concentration_g_per_l": 50,
+}
 FASTA = ">P1 whey beta-lactoglobulin\nVAGTWYSLAMAASDISLLDAQSAPLR\n>P2 casein\nFFVAPFPEVFGK\n>BAD1 bad\nAXB\n"
 
 
@@ -116,6 +123,42 @@ def test_the_config_the_api_writes_is_the_one_the_worker_reads(local):
     ).read_text() == FASTA and config.fasta_path.endswith("proteins.fasta")
 
 
+def test_the_workspace_defaults_to_purified_peptide_is_echoed_and_reaches_the_worker_config(local):
+    client, tmp_path = local
+    default = create(client)
+    assert default.json()["workspace"] == "purified_peptide"
+    for workspace, extra in (("hydrolysate", {"conditions": [CONDITION]}), ("purified_peptide", {})):
+        body = create(client, workspace=workspace, **extra).json()
+        run_id = body["job_id"].rsplit("/", 1)[-1]
+        config = FoodRunConfig.model_validate_json((tmp_path / "runs" / run_id / "config.json").read_text())
+        assert body["workspace"] == config.workspace == workspace
+        assert [c.id for c in config.conditions] == body["condition_ids"] == ([HydrolysisCondition(**CONDITION).id] if extra else [])
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"workspace": "hydrolysate"},  # no conditions
+        {"workspace": "purified_peptide", "conditions": [CONDITION]},  # conditions of another workspace
+        {"workspace": "hydrolysate", "conditions": [CONDITION, CONDITION]},  # the same condition twice
+        {"workspace": "hydrolysate", "conditions": []},
+        {"workspace": "hydrolysate", "conditions": [{**CONDITION, "stages": CONDITION["stages"][:1]}]},  # two stages needed
+        {"workspace": "hydrolysate", "conditions": [{**CONDITION, "pathway": "papain"}]},
+        {"workspace": "hydrolysate", "conditions": [{**CONDITION, "protein_concentration_g_per_l": 0}]},
+        {"workspace": "hydrolysate", "conditions": [{**CONDITION, "stages": [{"ph": 15, "temperature_c": 37, "time_min": 60}] * 2}]},
+        {"workspace": "hydrolysate", "conditions": [{**CONDITION, "enzyme_ratio_pct": 1 + i} for i in range(api.MAX_HYDROLYSIS_CONDITIONS + 1)]},
+    ],
+)
+def test_conditions_are_validated_and_nothing_starts_on_a_bad_request(local, over):
+    client, _ = local
+    assert create(client, **over).status_code == 422 and client.started == []
+
+
+def test_an_unknown_workspace_is_a_422_and_starts_nothing(local):
+    client, _ = local
+    assert create(client, workspace="cosmetic").status_code == 422 and client.started == []
+
+
 def test_the_worker_applies_the_run_food_source_and_allergen_status(local):
     from backend.worker_food.worker import load_run_proteins
 
@@ -169,10 +212,22 @@ def test_status_follows_the_process_then_the_worker(local):
         "submitted",
     )
     (tmp_path / "runs" / run_id / "results.json").write_text(
-        json.dumps({"status": "running", "stage": "s05_food_screening"})
+        json.dumps({"status": "running", "stage": "food_screening"})
     )
     status = client.get(f"/api/v1/jobs/food/{body['job_id']}/status").json()
-    assert (status["run_state"], status["stage"]) == ("running", "s05_food_screening")
+    assert (status["run_state"], status["stage"]) == ("running", "food_screening")
+
+
+def test_status_says_what_the_run_is_doing_and_how_far_it_is(local):
+    client, tmp_path = local
+    body = create(client).json()
+    results = tmp_path / "runs" / body["job_id"].rsplit("/", 1)[-1] / "results.json"
+    results.write_text(json.dumps({"status": "running", "stage": "hydrolysate_endpoints", "step": 4, "steps": 5, "progress": 0.6}))
+    status = client.get(f"/api/v1/jobs/food/{body['job_id']}/status").json()
+    assert (status["stage_label"], status["step"], status["steps"], status["progress"]) == ("Scoring the fragments with the models", 4, 5, 0.6)
+    results.write_text(json.dumps({"status": "running", "stage": "some_other_pipeline_stage"}))  # a stage with no label has none, and no progress is not a made-up one
+    status = client.get(f"/api/v1/jobs/food/{body['job_id']}/status").json()
+    assert (status["stage_label"], status["step"], status["progress"]) == (None, None, None)
 
 
 def test_the_stage_is_finished_once_the_worker_reports_success_whether_or_not_it_wrote_a_stage(
@@ -211,7 +266,7 @@ def test_the_food_worker_writes_stage_finished_on_success():
 # --- the worker's run loop, with the runner faked ------------------------------------------------------------
 
 
-def write_config(tmp_path, fasta):
+def write_config(tmp_path, fasta, **over):
     run_dir = tmp_path / "runs" / "w1"
     run_dir.mkdir(parents=True)
     (run_dir / "proteins.fasta").write_text(fasta)
@@ -222,6 +277,7 @@ def write_config(tmp_path, fasta):
         stages={},
         fasta_path=str(run_dir / "proteins.fasta"),
         food_source="Whey",
+        **over,
     )
     path = run_dir / "config.json"
     path.write_text(config.model_dump_json())
@@ -252,9 +308,10 @@ def test_the_worker_runs_the_stages_on_the_submitted_proteins_and_reports_succes
             return []
 
     monkeypatch.setattr(food_runner, "FoodPipelineRunner", FakeRunner)
-    run_dir, config_path = write_config(tmp_path, FASTA)
+    run_dir, config_path = write_config(tmp_path, FASTA, workspace="purified_peptide")
     worker.run_job(config_path)
     assert json.loads((run_dir / "results.json").read_text())["status"] == "success"
+    assert json.loads((run_dir / "run.json").read_text())["workspace"] == "purified_peptide"  # the workspace of the request is kept with the run
     assert [p.substrate_id for p in runners[0].ctx.proteins] == ["PRT-0001", "PRT-0002"]
     assert [i.code for i in read_protein_qc_issues(str(run_dir))] == [
         "NONSTANDARD_RESIDUES"
@@ -407,7 +464,7 @@ def test_an_unfinished_run_has_an_empty_envelope_and_an_unknown_run_is_a_404(loc
     )  # the worker has written nothing yet
     run_dir = tmp_path / "runs" / body["job_id"].rsplit("/", 1)[-1]
     (run_dir / "results.json").write_text(
-        json.dumps({"status": "running", "stage": "s05_food_screening"})
+        json.dumps({"status": "running", "stage": "food_screening"})
     )
     assert results(client, body["job_id"]).json()["peptides"] == []
     assert (
@@ -426,7 +483,7 @@ def test_the_worker_saves_the_gate_and_facts_the_route_returns(tmp_path):
     from backend.worker_food import worker
 
     class Stage:
-        name = "s07_food_ranking_decision"
+        name = "food_ranking_decision"
         gate, facts = ({"shortfall": 0}, {"n_clusters": 5})
 
     run_dir = tmp_path / "run"

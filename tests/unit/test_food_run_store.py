@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from food.b_digestion.proteases import list_proteases  # noqa: E402
+from food.b_digestion.purified_peptide.proteases import list_proteases  # noqa: E402
 from food.shared import run_store  # noqa: E402
 from food.shared.candidate import FoodPeptideCandidate, ParentOrigin  # noqa: E402
 from food.shared.module_entities import FoodRun, Protein, ProteinQCIssue, Reviewer  # noqa: E402
@@ -121,16 +121,15 @@ def test_the_food_writer_saves_candidates_without_the_entity_blocks_and_the_load
     tmp_path,
 ):
     c = candidate()
-    FoodBoundaryWriter(str(tmp_path)).write("s05_food_screening", [c], run_id="r1")
+    FoodBoundaryWriter(str(tmp_path)).write("food_screening", [c], run_id="r1")
     saved = json.loads(
-        (tmp_path / "candidates" / "food_screening_stage.jsonl").read_text(
+        (tmp_path / "candidates" / "food_screening.jsonl").read_text(
             encoding="utf-8"
         )
     )
     assert "models" not in saved["predictions"]
-    assert not (tmp_path / "candidates" / "s05_food_screening.jsonl").exists()
     (back,) = load_food_candidates_jsonl(
-        str(tmp_path / "candidates" / "food_screening_stage.jsonl")
+        str(tmp_path / "candidates" / "food_screening.jsonl")
     )
     assert back.predictions == c.predictions and back.parents[0].protein_id == "P1"
 
@@ -138,13 +137,13 @@ def test_the_food_writer_saves_candidates_without_the_entity_blocks_and_the_load
 def test_the_ranked_peptides_are_one_line_each_and_their_origins_one_line_each_and_reload_whole(tmp_path):
     c = candidate("PEP-000000000001", rank=3)
     c.parents.append(c.parents[0].model_copy(update={"pathway": "other"}))
-    FoodBoundaryWriter(str(tmp_path)).write("s07_food_ranking_decision", [c], run_id="r1")
+    FoodBoundaryWriter(str(tmp_path)).write("food_ranking_decision", [c], run_id="r1")
     (line,) = (tmp_path / "peptides.jsonl").read_text(encoding="utf-8").splitlines()
     saved = json.loads(line)
     assert "parents" not in saved and saved["predictions"]["ranking"]["rank"] == 3 and "models" not in saved["predictions"]
     origins = [json.loads(x) for x in (tmp_path / "peptide_origins.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(o["peptide_id"], o["protein_id"], o["pathway"]) for o in origins] == [("PEP-000000000001", "P1", c.parents[0].pathway), ("PEP-000000000001", "P1", "other")]
-    assert not (tmp_path / "candidates" / "s07_food_ranking_decision.jsonl").exists() and not (tmp_path / "ranking_results.jsonl").exists()
+    assert not (tmp_path / "candidates" / "food_ranking_decision.jsonl").exists() and not (tmp_path / "ranking_results.jsonl").exists()
     (back,) = load_ranked_candidates(str(tmp_path))
     assert back.predictions == c.predictions and [p.pathway for p in back.parents] == [c.parents[0].pathway, "other"]
 
@@ -157,6 +156,9 @@ def test_the_run_the_proteases_and_the_protein_families_are_saved_as_entities(tm
         ),
     )
     assert json.loads((tmp_path / "run.json").read_text())["n_final"] == 6
+    assert json.loads((tmp_path / "run.json").read_text())["workspace"] == "purified_peptide"  # the default, for a run that names none
+    run_store.write_run(str(tmp_path), FoodRun(run_id="r2", seed=42, fasta_path="f.fasta", workspace="hydrolysate"))
+    assert json.loads((tmp_path / "run.json").read_text())["workspace"] == "hydrolysate"
     run_store.write_proteases(str(tmp_path), list_proteases())
     proteases = json.loads((tmp_path / "proteases.json").read_text())
     assert {p["name"] for p in proteases} >= {

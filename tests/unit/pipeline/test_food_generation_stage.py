@@ -1,4 +1,4 @@
-"""s04_food_generation on the real Phase 1 substrates, limited to a few templates."""
+"""food_generation on the real Phase 1 substrates, limited to a few templates."""
 
 from __future__ import annotations
 

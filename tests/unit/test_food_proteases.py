@@ -1,4 +1,4 @@
-"""The protease registry, the side-by-side rule comparison and the digestion options (src/food/b_digestion)."""
+"""The protease registry, the side-by-side rule comparison and the digestion options (src/food/b_digestion/purified_peptide)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
-from food.b_digestion.proteases import compare_proteases, list_proteases  # noqa: E402
-from food.b_digestion.settings import DEFAULT_SETTINGS, with_options  # noqa: E402
+from food.b_digestion.purified_peptide.proteases import compare_proteases, list_proteases  # noqa: E402
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS, with_options  # noqa: E402
 
 
 def test_the_registry_lists_three_proteases_and_warns_where_the_rule_digestion_uses_is_not_validated():

@@ -12,9 +12,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from food.shared import liabilities  # noqa: E402
-from food.b_digestion import masses  # noqa: E402
-from food.b_digestion import DEFAULT_SETTINGS, run  # noqa: E402
-from food.b_digestion.explain import explain_candidates  # noqa: E402
+from food.b_digestion.purified_peptide import masses  # noqa: E402
+from food.b_digestion.purified_peptide import DEFAULT_SETTINGS, run  # noqa: E402
+from food.b_digestion.purified_peptide.explain import explain_candidates  # noqa: E402
 from food.pipeline.stages.digestion import FoodDigestion  # noqa: E402
 from food.c_discovery.evidence import load_evidence  # noqa: E402
 from food.c_discovery.evidence.lookup import EvidenceLookup  # noqa: E402
@@ -330,7 +330,7 @@ def test_a_designed_peptide_gets_its_mass_and_the_terminal_state_stated():
 
 
 def test_the_mass_of_every_designed_peptide_comes_from_its_sequence_and_the_stage_stores_its_chemistry_notes():
-    from food.b_digestion import masses
+    from food.b_digestion.purified_peptide import masses
     from food.pipeline.stages import generation
     from food.shared.candidate import FoodPeptideCandidate
 
@@ -345,21 +345,21 @@ def test_the_mass_of_every_designed_peptide_comes_from_its_sequence_and_the_stag
 AUDIT = [
     {
         "kind": "candidate_stage",
-        "stage": "s03_food_digestion",
+        "stage": "food_digestion",
         "n_in": 0,
         "n_out": 100,
         "rejection_reasons": {},
     },
     {
         "kind": "candidate_stage",
-        "stage": "s05_food_screening",
+        "stage": "food_screening",
         "n_in": 100,
         "n_out": 40,
         "rejection_reasons": {"too_short": 10, "not_in_model_shortlist": 50},
     },
     {
         "kind": "candidate_stage",
-        "stage": "s07_food_ranking_decision",
+        "stage": "food_ranking_decision",
         "n_in": 40,
         "n_out": 25,
         "rejection_reasons": {},
@@ -395,9 +395,9 @@ REPORT = {
 def test_the_summary_reports_the_pool_each_filter_the_gate_the_caps_the_objectives_and_the_tie_break_from_the_runs_own_numbers():
     s = ranking_summary(REPORT, AUDIT, 8)
     assert [(x["stage"], x["n_in"], x["n_out"]) for x in s["stages"]] == [
-        ("s03_food_digestion", 0, 100),
-        ("s05_food_screening", 100, 40),
-        ("s07_food_ranking_decision", 40, 25),
+        ("food_digestion", 0, 100),
+        ("food_screening", 100, 40),
+        ("food_ranking_decision", 40, 25),
     ]
     assert (
         s["ranked"] == 25

@@ -209,8 +209,8 @@ def test_a_peptide_is_observed_only_with_lcms_evidence_and_the_pipeline_never_se
 
 
 def test_no_stage_output_is_observed():
-    from food.b_digestion.engine import run as digest
-    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.b_digestion.purified_peptide.engine import run as digest
+    from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
     from food.a_proteins.protein import Protein
 
     _, peptides, _ = digest(

@@ -1,4 +1,4 @@
-"""s04_food_generation: reference-guided edits of digestion fragments, added to the run as SYNTHETIC_DESIGN candidates. Optional."""
+"""food_generation: reference-guided edits of digestion fragments, added to the run as SYNTHETIC_DESIGN candidates. Optional."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import hashlib
 from common.logging import get_logger
 from pipeline.base import CandidateStage, RunContext
 from food.c_discovery import settings
-from food.b_digestion import masses
+from food.b_digestion.purified_peptide import masses
 from food.pipeline.stages.digestion import parent_origin
 from food.c_discovery.evidence import load_evidence
 from food.c_discovery.generation import generate as G
@@ -43,7 +43,7 @@ LINEAGE = (
 
 
 class FoodGeneration(CandidateStage):
-    name = "s04_food_generation"
+    name = "food_generation"
     snapshot = False  # recomputed from the digestion output, the evidence and the seed
     requires = {"origin_type", "parents"}
     produces: set[str] = set()

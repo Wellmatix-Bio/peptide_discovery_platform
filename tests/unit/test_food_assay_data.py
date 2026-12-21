@@ -62,13 +62,20 @@ def test_a_measurement_id_is_unique_across_peptides(run_dir):
         add_experiment(run_dir, "PEP-2", {"measurements": [m("M-1", candidate_id="PEP-2")]})
 
 
-def test_replaces_must_point_at_a_stored_measurement_of_the_same_candidate_lot_type_and_conditions(run_dir):
+def test_replaces_must_point_at_a_stored_measurement_of_the_same_candidate_lot_and_type(run_dir):
     add_experiment(run_dir, "PEP-1", {"measurements": [m("M-1")]})
     add_experiment(run_dir, "PEP-1", {"measurements": [m("M-2", replaces="M-1")]})
-    for bad in (m("M-3", replaces="M-404"), m("M-4", replaces="M-1", lot_id="LOT-2"), m("M-5", replaces="M-1", type="solubility", unit="mg/mL"),
-                m("M-6", replaces="M-1", conditions={"ph": 7})):
+    for bad in (m("M-3", replaces="M-404"), m("M-4", replaces="M-1", lot_id="LOT-2"), m("M-5", replaces="M-1", type="solubility", unit="mg/mL")):
         with pytest.raises(InvalidMeasurement, match="replaces"):
             add_experiment(run_dir, "PEP-1", {"measurements": [bad]})
+
+
+def test_a_correction_may_change_the_conditions_and_then_sits_in_its_own_group(run_dir):
+    add_experiment(run_dir, "PEP-1", {"measurements": [m("M-1", 0.9, conditions={"ph": 3})]})
+    add_experiment(run_dir, "PEP-1", {"measurements": [m("M-2", 0.9, replaces="M-1", conditions={"ph": 7})]})  # the pH was entered wrongly
+    (row,) = summarize(assay_entries(run_dir), "PEP-1", "LOT-1")
+    assert row.conditions.ph == 7 and row.measurement_ids == ["M-2"]  # the replaced row is left out, and both stay stored
+    assert [x.measurement_id for e in assay_entries(run_dir) for x in e.experiment.measurements] == ["M-1", "M-2"]
 
 
 def summary(run_dir, lot="LOT-1", test=True):
@@ -110,13 +117,13 @@ def test_controls_sent_with_a_measurement_are_stored_and_added_to_an_existing_ex
     assert [c.name for c in assay_entries(run_dir)[0].experiment.controls] == ["DMSO", "forskolin"]
 
 
-def test_a_product_form_splits_groups_and_a_correction_must_keep_it(run_dir):
+def test_a_product_form_splits_groups_and_a_correction_may_change_it(run_dir):
     add_experiment(run_dir, "PEP-1", {"id": "EXP-1", "measurements": [m("M-1", 0.9), m("M-2", 0.8, product_form="powder_sachet"), m("M-3", 0.7, product_form="powder_sachet")]})
     rows = summarize(assay_entries(run_dir), "PEP-1", "LOT-1")
     assert [(r.product_form, r.n) for r in rows] == [(None, 1), ("powder_sachet", 2)] and rows[1].mean == pytest.approx(0.75)
-    with pytest.raises(InvalidMeasurement, match="product form"):
-        add_experiment(run_dir, "PEP-1", {"id": "EXP-1", "measurements": [m("M-4", 0.85, replaces="M-2", product_form="ready_to_drink")]})
-    add_experiment(run_dir, "PEP-1", {"id": "EXP-1", "measurements": [m("M-5", 0.85, replaces="M-2", product_form="powder_sachet")]})
+    add_experiment(run_dir, "PEP-1", {"id": "EXP-1", "measurements": [m("M-4", 0.85, replaces="M-2", product_form="ready_to_drink")]})  # entered for the wrong form
+    assert [(r.product_form, r.n) for r in summarize(assay_entries(run_dir), "PEP-1", "LOT-1")] == [(None, 1), ("powder_sachet", 1), ("ready_to_drink", 1)]
+    add_experiment(run_dir, "PEP-1", {"id": "EXP-1", "measurements": [m("M-5", 0.85, replaces="M-4", product_form="powder_sachet")]})
     with pytest.raises(ValueError):
         m_bad = m("M-6", 0.5, product_form="gummy")
         add_experiment(run_dir, "PEP-1", {"measurements": [m_bad]})

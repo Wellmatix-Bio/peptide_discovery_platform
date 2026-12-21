@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wellmatix | Hydrolysate Workspace (merged)</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f7f8;color:#18333c;font:14px system-ui}
+aside{position:fixed;width:240px;height:100vh;background:#102d38;color:white;padding:24px 16px;overflow:auto}
+aside h2{letter-spacing:2px;margin:0 0 4px}
+aside p{color:#a5c9cf;margin:0 0 14px}
+aside label{color:#a5c9cf;font-weight:400;font-size:12px;margin:0 0 4px}
+aside select{margin-bottom:14px}
+aside button{display:block;width:100%;text-align:left;margin:4px 0;background:transparent;color:#c8dce1;border:0;padding:11px 12px;border-radius:7px;cursor:pointer;font:inherit}
+aside button.active,aside button:hover{background:#245563;color:white}
+main{margin-left:240px;padding:28px;max-width:1500px}
+h1{font-size:28px;margin:6px 0 12px}
+h2{font-size:19px;margin:0 0 10px}
+h3{font-size:15px}
+section{background:white;border:1px solid #dce6e9;border-radius:12px;padding:20px;margin:16px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.card{background:#edf4f5;border-radius:10px;padding:14px}
+.card h2{margin:0;font-size:26px}
+label{display:block;font-weight:600;margin:8px 0}
+input,select,textarea{width:100%;padding:9px;border:1px solid #b9cdd2;border-radius:6px;font:inherit}
+input[type=checkbox]{width:auto}
+button.b{background:#126b70;color:white;border:0;border-radius:6px;padding:10px 14px;cursor:pointer;margin:10px 6px 0 0;font:inherit}
+button.s{background:#e1eef0;color:#123641}
+table{width:100%;border-collapse:collapse}
+td,th{text-align:left;padding:9px;border-bottom:1px solid #dce6e9;vertical-align:top}
+th{background:#edf4f5}
+.notice{background:#fff4db;padding:12px;border-radius:8px;color:#78551b;margin-bottom:8px}
+.muted{color:#607780}
+.tag{display:inline-block;padding:3px 9px;border-radius:12px;font-size:12px;background:#e1f1ef;color:#17645f}
+.tag.w{background:#fff4db;color:#78551b}
+.tag.r{background:#fce8e8;color:#9c2735}
+.tag.g{background:#e5f5ed;color:#116849}
+.eng td:first-child{font-weight:600}
+.tw{overflow:auto}
+fieldset{border:1px solid #dce6e9;border-radius:10px;margin:0 0 14px;padding:4px 14px 12px}
+legend{font-weight:700;font-size:13px;color:#126b70;padding:0 6px;text-transform:uppercase;letter-spacing:.5px}
+fieldset label{margin:6px 0 4px}
+fieldset .grid{align-items:end}
+.uf{display:flex;gap:6px}.uf select{width:96px;flex:none}
+@media(max-width:750px){aside{position:static;width:100%;height:auto}main{margin:0;padding:12px}}
+</style>
+<aside>
+<h2>WELLMATIX</h2>
+<p>Hydrolysate workspace</p>
+<label for="runsel">Active run</label>
+<select id="runsel"></select>
+<nav id="nav"></nav>
+</aside>
+<main>
+<small>INDUSTRIAL R&amp;D / ENGINEERING REFERENCE</small>
+<h1 id="title"></h1>
+<div class="notice">Research use. Conditions and runs are saved in this browser; a run is executed by the pipeline API, and its results are predictions of the simulation and the screening models, not measurements. No validated process recommendations are generated.</div>
+<div id="view"></div>
+</main>
+<script src="config.js"></script>
+<script>
+const API_BASE=String((window.WMX_CONFIG||{}).apiBase||'').trim().replace(/\/+$/,'');
+const $=id=>document.getElementById(id);
+const esc=x=>String(x??'UNKNOWN').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pages=['Overview','Protein & run setup','Hydrolysis design','Composition & ranking','Target-driven search','Ingredient & formulation','Experimental data','Acceptance & export'];
+const checks=['Hydrolysate workflow regression','Five parameters documented','Calibration and independent validation gate','Mass and residue balance','Reproducibility and convergence','Enzyme specificity benchmark','Forward and inverse process API','Independent evidence and ranking','Ingredient and formulation measurement mapping','Ten live test combinations','Authentication and user isolation','Database / GCS / Vertex AI consistency','PDF CSV JSON export','Hazara scientific review','Sultan deployment verification'];
+const RULES=[
+['G1','All','Reviewed only. Pending records are shown but never change D or F.'],
+['G2','All','Same material. Hydrolysate data apply to hydrolysates only. Purified peptide or intact protein results never fill a hydrolysate field, and no peptide result is assigned to the mixture.'],
+['G3','All','Same conditions. Enzyme, enzyme:protein ratio, pH, temperature, time and stop method must match the scenario within tolerances agreed with Hazara beforehand. Otherwise: context only.'],
+['G4','All','Valid data only. Units convertible, at least 3 replicates, controls recorded, QC passed, not marked TEST DATA.'],
+['G5','All','Precedence: reviewed lab measurement, then matched quantitative literature, then user assumption, then theoretical. Yes/no labels update evidence only, never numbers.'],
+['G6','All','Never overwrite. Keep old value, new value, source, reviewer, date and rule ID. Every change can be undone.'],
+['G7','All','Conflicts hold. Two reviewed records that disagree beyond tolerance go to Anis and Hazara. Never average silently.'],
+['D1','D','Measured degree of hydrolysis (DH, how far the protein is cut) replaces the theoretical DH for that scenario. Show both and the error; relative error only if the measured value is nonzero.'],
+['D2','D','Measured size distribution replaces the theoretical bins. Mass percentages must add to 100% (±2), otherwise hold (mass balance).'],
+['D3','D','Measured recovery replaces assumed recovery, and cost per kg is recalculated from it. One batch is labelled single batch; reproducible needs 3 or more batches within tolerance.'],
+['D4','D','Several lots are reported as mean and spread, never the best lot.'],
+['D5','D','Residual enzyme, microbial and contaminant results are pass/fail QC gates. They do not change any numbers.'],
+['F1','F','Intended dose is set only from reviewed dose-response data for this hydrolysate. Literature doses are context.'],
+['F2','F','Measured solubility replaces not measured only at the pH and concentration tested.'],
+['F3','F','Instrument bitterness readings are indicators. Acceptable requires a human sensory test.'],
+['F4','F','Stability applies only to the tested conditions and duration, with no extrapolation. Powder results never carry over to ready-to-drink.'],
+['F5','F','If a D value (DH, size distribution, recovery) changes beyond tolerance, or a new lot is used, dependent F results are marked retest needed.'],
+['F6','F','Cell-assay GLP-1 results never set a claim or a clinical dose.']];
+const KEY='wm-hydrolysate-merged';
+let state={runs:[],active:null,scenarios:[],targets:[],parameters:[],evidence:[],checks:{}};
+try{state=Object.assign(state,JSON.parse(localStorage.getItem(KEY)||'null')||{})}catch{}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch{}};
+let tab=0,msg='',runMsg='';
+const run=()=>state.runs.find(r=>r.id===state.active);
+const inRun=a=>a.filter(x=>x.runId===state.active);
+const ck=()=>state.active?(state.checks[state.active]=state.checks[state.active]||{}):{};
+const table=(h,rows)=>'<div class="tw"><table><thead><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+(rows.length?rows.map(r=>'<tr>'+r.map(x=>'<td>'+(x&&x.html?x.html:esc(x))+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+h.length+'" class="muted">No records yet.</td></tr>')+'</tbody></table></div>';
+const field=(id,label,type='text',extra='',val='')=>`<div><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val===''?'':val)}" ${extra}></div>`;
+const val=id=>$(id).value.trim();
+// Every dimensional input has a unit; a value is stored in the canonical unit of its kind (the units of the engine) together with what was entered.
+// The digestion pathways of the simulation engine (id = its pathway name); the enzymes of a stage act together, each stage has its own conditions.
+const PATHWAYS=[
+  {id:'pepsin_only',label:'Pepsin',stages:[{enzymes:['Pepsin'],phase:'gastric',ph:2}]},
+  {id:'trypsin_only',label:'Trypsin',stages:[{enzymes:['Trypsin'],phase:'intestinal',ph:7.5}]},
+  {id:'chymotrypsin_only',label:'Chymotrypsin',stages:[{enzymes:['Chymotrypsin'],phase:'intestinal',ph:7.5}]},
+  {id:'intestinal',label:'Trypsin + Chymotrypsin',stages:[{enzymes:['Trypsin','Chymotrypsin'],phase:'intestinal',ph:7.5}]},
+  {id:'gastric_to_intestinal',label:'Pepsin → Trypsin + Chymotrypsin',stages:[{enzymes:['Pepsin'],phase:'gastric',ph:2},{enzymes:['Trypsin','Chymotrypsin'],phase:'intestinal',ph:7.5}]}];
+const pathwayOf=id=>PATHWAYS.find(p=>p.id===id)||PATHWAYS[0];
+const stageTitle=(st,k)=>`Stage ${k+1} · ${st.enzymes.join(' + ')} (${st.phase})`;
+// the conditions of each stage of a pathway; `prev` keeps what was typed for the stages the new pathway shares by position
+const stageFields=(pathwayId,prev=[])=>pathwayOf(pathwayId).stages.map((st,k)=>{
+  const p=prev[k]||{};
+  return `<fieldset><legend>${esc(stageTitle(st,k))}</legend><div class="grid">${field('ph'+k,'pH','number','min="0" max="14" step="any" required',p.ph??st.ph)}${ufield('temp'+k,'Temperature','temp','required',p.temp??37)}${ufield('time'+k,'Duration','time','required',p.time??(st.phase==='gastric'?60:120))}</div></fieldset>`}).join('');
+const readStages=()=>{const out=[];for(let k=0;$('ph'+k);k++)out.push({ph:$('ph'+k).value,temp:(quantity('temp'+k)||{}).value,time:(quantity('time'+k)||{}).value});return out};
+function changePathway(){const prev=readStages();$('stages').innerHTML=stageFields($('enz').value,prev)}
+const stageText=s=>s.stages?s.stages.map(st=>`pH ${esc(st.ph)} / ${showQ(st.entered.temp,'°C')} / ${showQ(st.entered.time,'min')}`).join(' → '):`${esc(s.ph)} / ${showQ(s.entered&&s.entered.temp,'°C').replace(/^—/,esc(s.temp))} / ${showQ(s.entered&&s.entered.time,'min').replace(/^—/,esc(s.time))}`;
+const UNITS={
+  temp:{canon:'°C',to:{'°C':v=>v,'K':v=>v-273.15,'°F':v=>(v-32)*5/9},from:{'°C':v=>v,'K':v=>v+273.15,'°F':v=>v*9/5+32}},
+  time:{canon:'min',f:{'min':1,'s':1/60,'h':60}},
+  conc:{canon:'g/L',f:{'g/L':1,'mg/mL':1,'mg/L':0.001,'% w/v':10}},
+  ratio:{canon:'% w/w',f:{'% w/w':1,'fraction':100,'mg/g':0.1}},
+  mw:{canon:'Da',f:{'Da':1,'kDa':1000}},
+  mass:{canon:'mg',f:{'mg':1,'g':1000,'µg':0.001}},
+  vol:{canon:'mL',f:{'mL':1,'L':1000}}};
+const unitList=k=>Object.keys(UNITS[k].to||UNITS[k].f);
+const round=x=>Number(x.toPrecision(10));
+const toCanon=(k,u,v)=>round(UNITS[k].to?UNITS[k].to[u](v):v*UNITS[k].f[u]);
+const fromCanon=(k,u,v)=>round(UNITS[k].from?UNITS[k].from[u](v):v/UNITS[k].f[u]);
+// a number input with a unit selector; the shown value is in the chosen unit
+const ufield=(id,label,kind,extra='',canonVal='')=>`<div><label for="${id}">${label}</label><div class="uf"><input id="${id}" type="number" step="any" value="${esc(canonVal===''?'':canonVal)}" ${extra}><select id="${id}_u" data-kind="${kind}" data-prev="${UNITS[kind].canon}" onchange="switchUnit('${id}')">${unitList(kind).map(u=>`<option${u===UNITS[kind].canon?' selected':''}>${esc(u)}</option>`).join('')}</select></div></div>`;
+// switching the unit converts the number shown, so the quantity stays the same
+function switchUnit(id){
+  const u=$(id+'_u'),k=u.dataset.kind,v=parseFloat($(id).value);
+  if(!isNaN(v))$(id).value=fromCanon(k,u.value,toCanon(k,u.dataset.prev,v));
+  u.dataset.prev=u.value;
+}
+// the entered value and unit, and the value in the canonical unit; null when empty or not a number
+function quantity(id){
+  const u=$(id+'_u'),k=u.dataset.kind,v=parseFloat($(id).value);
+  return isNaN(v)?null:{entered:v,unit:u.value,value:toCanon(k,u.value,v),canon:UNITS[k].canon};
+}
+const showQ=(q,canon)=>q&&q.unit!==canon?`${q.value} ${canon} <span class="muted">(entered ${q.entered} ${esc(q.unit)})</span>`:`${q?q.value:'—'} ${canon}`;
+const tag=(t,c='')=>({html:`<span class="tag ${c}">${esc(t)}</span>`});
+const paramsFor=en=>inRun(state.parameters).filter(p=>p.enzyme.toLowerCase()===en.split(' ')[0].toLowerCase()&&p.value!==''&&!isNaN(+p.value));
+const fittedCount=en=>new Set(paramsFor(en).map(p=>p.pname)).size;
+const executed=()=>{const j=(run()||{}).job;return j&&j.run_state==='succeeded'?inRun(state.scenarios).filter(s=>s.lastRunAt):[]};
+
+function nav(){
+  $('nav').innerHTML=pages.map((p,i)=>`<button class="${i===tab?'active':''}" onclick="go(${i})">${esc(p)}</button>`).join('');
+  const rs=$('runsel');
+  rs.innerHTML='<option value="">No run selected</option>'+state.runs.map(x=>`<option value="${esc(x.id)}" ${x.id===state.active?'selected':''}>${esc(x.name)} · ${esc(x.id)}</option>`).join('');
+  rs.onchange=()=>{state.active=rs.value||null;save();msg='';render()};
+}
+function go(i){tab=i;msg='';runMsg='';render()}
+
+function render(){
+  nav();$('title').textContent=pages[tab];
+  const r=run();let v='';
+  if(tab>=2&&!r){
+    $('view').innerHTML='<section><h2>Select or create a run</h2><p>Everything in this workspace belongs to a run. Choose an active run in the sidebar, or create one.</p><button class="b" onclick="go(1)">Go to run setup</button></section>';
+    return;
+  }
+  if(tab===0){
+    const sc=inRun(state.scenarios),pr=inRun(state.parameters),ev=inRun(state.evidence);
+    v=`<section><h2>Release target · December 18, 2026</h2><div class="grid">
+    <div class="card"><h2 style="font-size:18px">${esc(r?.name||'None')}</h2>Active run</div>
+    <div class="card"><h2>${executed().length}/${sc.length}</h2>Scenarios executed</div>
+    <div class="card"><h2>${ev.length}</h2>Evidence records</div>
+    <div class="card"><h2>${checks.filter(x=>ck()[x]).length}/${checks.length}</h2>Manual checks</div></div>
+    <p class="muted">Counts are for the active run only. Total runs in this workspace: ${state.runs.length}.</p></section>
+    <section><h2>Hydrolysate workflow</h2>${table(['Step','Page','Source workspace','Status'],[
+      ['1','Protein & run setup','Integrated',tag(state.runs.length?'Done':'Open',state.runs.length?'g':'w')],
+      ['2','Hydrolysis design (enzyme, process conditions)','Both',tag(sc.length?'In progress':'Open',sc.length?'g':'w')],
+      ['3','Composition & ranking','Integrated',tag(executed().length?'Results available':'Open',executed().length?'g':'w')],
+      ['4','Target-driven search','Kinetic model',tag('Runs the inverse engine','g')],
+      ['5','Ingredient & formulation','Integrated',tag('Calculated from the saved data','g')],
+      ['6','Experimental data','Both',tag('Saved through the API','g')],
+      ['7','Acceptance & export','Both',tag(checks.filter(x=>ck()[x]).length+'/'+checks.length)]])}
+    <p><button class="b" onclick="go(1)">${state.runs.length?'Run setup':'Start a run'}</button></p></section>`;
+  }
+  if(tab===1){
+    v=`<section><h2>New run</h2><p class="muted">Creating a run makes it the active run for the whole workspace. To switch to a run you saved earlier, use the run selector in the sidebar.</p>
+    <label>Project / sample name</label><input id="rn" value="New hydrolysate study">
+    <label>Food source</label><input id="fsrc" placeholder="e.g. Whey">
+    <label>Protein sequences: one sequence, or FASTA with one or more proteins</label><textarea id="seq" rows="5" placeholder=">protein accession&#10;ACDEFGHIKLMNPQRSTVWY"></textarea>
+    <button class="b s" onclick="loadDemo()">Load illustrative sequence</button><button class="b" onclick="createRun()">Create run</button><p id="msg" class="muted">${esc(msg)}</p></section>`;
+  }
+  if(tab===2){
+    v=`<section><h2>Hydrolysis design</h2><p>Active run: <b>${esc(r.name)}</b> · ${esc(r.id)} · ${r.n_proteins||1} protein${(r.n_proteins||1)>1?'s':''}</p>
+    <form id="scn">
+    <fieldset><legend>Enzyme</legend><div class="grid">
+    <div><label for="enz">Enzyme pathway</label><select id="enz" onchange="changePathway()">${PATHWAYS.map(p=>`<option value="${p.id}"${p.id==='gastric_to_intestinal'?' selected':''}>${esc(p.label)}</option>`).join('')}</select></div>
+    <div><label for="engine">Engine</label><select id="engine"><option>Kinetic Model</option></select></div>
+    ${ufield('ratio','Enzyme / protein mass ratio','ratio','required',1)}
+    </div></fieldset>
+    <div id="stages">${stageFields('gastric_to_intestinal')}</div>
+    <fieldset><legend>Substrate and stop</legend><div class="grid">
+    ${ufield('conc','Protein concentration','conc','required',50)}
+    ${field('stop','Termination method','text','required','Heat inactivation')}
+    </div></fieldset>
+    <button class="b">Save scenario</button></form>
+    <p class="muted">Each value can be entered in another unit; it is converted when you switch the unit, and saved in °C, min, g/L and % w/w with the value you entered.</p>
+    <p class="muted">How the Kinetic Model uses each setting:</p>
+    <table class="eng"><tr><th>Setting</th><th>Kinetic Model</th></tr>
+    <tr><td>Enzyme</td><td>Used</td></tr>
+    <tr><td>pH, temperature and duration (per stage); concentration and enzyme ratio (once)</td><td>Used</td></tr>
+    <tr><td>Target DH</td><td>Not used</td></tr></table>
+    <p id="msg" class="muted">${esc(msg)}</p></section>
+    <section><h2>Saved conditions · ${esc(r.name)}</h2>${table(['ID','Enzyme pathway','Engine','pH / temperature / duration (per stage)','Enzyme:protein','Status','Last run request'],
+      inRun(state.scenarios).map(s=>[s.id,s.enzyme,s.engine,{html:stageText(s)},{html:s.entered?showQ(s.entered.ratio,'% w/w'):esc(s.ratio)+' % w/w'},statusTag(s),s.lastRunAt?new Date(s.lastRunAt).toLocaleString():'—']))}
+    <button class="b" onclick="runAll()" ${inRun(state.scenarios).length?'':'disabled'}>Run all saved conditions (${inRun(state.scenarios).length})</button>
+    <p class="muted">Sends the run's protein under every saved condition to the pipeline as one run. The same conditions sent again return the same run.</p><p id="runmsg" class="muted">${esc(runMsg)}</p></section>`;
+  }
+  if(tab===4){
+    v=`<section><h2>Constrained inverse design</h2><p>Active run: <b>${esc(r.name)}</b> · ${esc(r.id)}</p><form id="tgt">
+    <fieldset><legend>Protein</legend><label for="tseq">Protein sequence (or one FASTA record)</label><textarea id="tseq" rows="4" required oninput="tseqDraft=this.value" placeholder=">accession&#10;EGEASRQLQCERELQESSLEACRQ...">${esc(tseqDraft)}</textarea>
+    <label for="tfill">Or fill it from a protein of this run</label><select id="tfill" onchange="fillSeq(this.value)"><option value="">Choose a protein</option>${proteinsOf(r).map((p,k)=>`<option value="${k}">${esc(proteinLabel(p,r))}</option>`).join('')}</select></fieldset>
+    <fieldset><legend>Target</legend><div class="grid">
+    ${field('tdh','Target DH (%)','number','min="0.1" max="99.9" step="any" required')}
+    <div><label for="tpath">Enzyme pathway</label><select id="tpath">${PATHWAYS.map(p=>`<option value="${p.id}"${p.id==='gastric_to_intestinal'?' selected':''}>${esc(p.label)}</option>`).join('')}</select></div>
+    ${field('tedits','Maximum residue swaps (0 to 5)','number','min="0" max="5" step="1"',0)}
+    </div></fieldset>
+    <fieldset><legend>Recorded with the request, not used by the engine</legend><div class="grid">
+    ${ufield('mwc','MW cutoff','mw','')}
+    ${field('frac','Minimum mass fraction below cutoff (%)','number','min="0" max="100"')}
+    ${field('bounds','Supported process bounds / registry reference')}
+    ${field('budget','Maximum cost per kg (currency specified)')}
+    </div></fieldset>
+    ${/* TODO: add the "Objective" dropdown back to this form. Also restore obj in the save handler (bind, 'tgt') and the Objective column in the table below. */''}
+    ${/* <label>Objective</label><select id="obj"><option>Balanced composition</option><option>Lower bitterness indicator</option><option>Higher exploratory GLP-1 indicator</option><option>Lower process cost</option></select> */''}
+    <p class="muted">Runs the hybrid inverse engine on the protein sequence above: it searches the process conditions (and, if swaps are allowed, a few single-residue substitutions) for which the simulation predicts the target DH. The only objective is the DH; the result is a prediction and can take a minute when swaps are allowed.</p><p class="muted">${esc(msg)}</p><button class="b">Run inverse design</button></form></section>
+    <section>${table(['Protein','Target DH %','Pathway','Result','Predicted DH %','Conditions','Swaps'],inRun(state.targets).map(t=>[t.protein||'the run\'s first protein',t.tdh,pathwayOf(t.pathway).label,t.busy?tag('RUNNING','w'):t.error?tag(t.error,'r'):tag(t.result.status.replace(/_/g,' ').toUpperCase(),t.result.success?'g':'w'),t.result?pct(t.result.predicted_dh_pct):'—',{html:t.result?t.result.stages.map(s=>`${esc(s.enzymes.join(' + '))}: pH ${s.ph.toFixed(2)}, ${s.temperature_c.toFixed(1)} °C, ${s.time_min.toFixed(0)} min, ${s.enzyme_ratio_pct.toFixed(2)} % w/w`).join('<br>'):''},t.result?t.result.edits.map(e=>e.from_residue+e.position+e.to_residue).join(', ')||'none':'']))}</section>`;
+  }
+  if(tab===3){
+    const j=r.job;
+    v=`<section><h2>Composition & ranking · ${esc(r.name)}</h2>${!j?'<p class="muted">No run submitted yet. Save conditions in Hydrolysis design and press Run all saved conditions.</p>':`<p>Run state: <b>${esc(j.run_state)}</b>${runActivity(j)&&j.run_state!=='succeeded'?' · '+esc(runActivity(j)):''}${j.error?' · '+esc(j.error):''}${j.fetchError?' · '+esc(j.fetchError):''}</p>`}${jobLine(r)}
+    ${results[r.id]&&results[r.id].length?`<p><a class="b" style="display:inline-block;text-decoration:none" href="${esc(API_BASE+'/api/v1/jobs/food/'+r.job.job_id+'/hydrolysate-dossiers.pdf')}" download>Export the top ${Math.min(results[r.id].length,25)} as PDF, one dossier per page</a></p>`:''}
+    ${rankingTable(r)}
+    <p class="muted">Every percentage is of all fragments by mass (GLP-1: of molecules), so a value is a lower bound where the models could not score a fragment. Ranked by Pareto order over the endpoints, near-duplicate proteins of the same condition skipped. GLP-1 / CCK, applicability, evidence and safety remain separate fields.</p></section>`;
+  }
+  if(tab===5){
+    const rows=results[r.id];
+    v=!rows?`<section><h2>Production and formulation · ${esc(r.name)}</h2><p class="muted">Needs a finished run. Press Run all saved conditions in Hydrolysis design, then open this page once the run has succeeded.</p></section>`:`<section><h2>Production and formulation · ${esc(r.name)}</h2>${jobLine(r)}
+    <p class="muted">Module D (production assessment) and Module F (formulation matrix) of one hydrolysate lot. Measured figures come from the saved measurements of the Experimental data page; a figure with no measurement is unknown. Estimates you enter are labelled ASSUMED.</p>
+    <fieldset><legend>Hydrolysate and lot</legend><div class="grid">
+    <div><label for="df_id">Hydrolysate</label><select id="df_id">${rows.map(h=>`<option value="${esc(h.id)}" ${h.id===dfv('df_id')?'selected':''}>#${h.ranking.rank} ${esc(h.protein.accession||h.protein.protein_id)} · ${esc(pathwayOf(h.condition.pathway).label)} · ${esc(h.condition_id)}</option>`).join('')}</select></div>
+    ${field('df_lot','Lot id (one independent production run)','text','',dfv('df_lot'))}
+    <div><label for="df_set">Data set</label><select id="df_set"><option value="real" ${dfv('df_set')!=='test'?'selected':''}>Real data</option><option value="test" ${dfv('df_set')==='test'?'selected':''}>TEST DATA</option></select></div>
+    <div><label for="df_spec">Potency specification</label><select id="df_spec"><option value="marker_peptide" ${dfv('df_spec')!=='glp1_activity'?'selected':''}>Marker peptide (mg/g)</option><option value="glp1_activity" ${dfv('df_spec')==='glp1_activity'?'selected':''}>GLP-1 activity (from effective concentration)</option></select></div>
+    ${field('df_marker','Marker peptide sequence (marker peptide only)','text','',dfv('df_marker'))}
+    ${field('df_serv','Serving mass (g)','number','min="0" step="any"',dfv('df_serv'))}
+    ${field('df_vol','Dissolving volume (mL, optional)','number','min="0" step="any"',dfv('df_vol'))}
+    </div></fieldset>
+    <fieldset><legend>Ingredient and process feasibility inputs</legend><div class="grid">
+    ${field('df_mass','Substrate protein dry mass (mg)','number','min="0" step="any"',dfv('df_mass'))}
+    <div><label for="df_frac">Fractionation applied</label><select id="df_frac"><option value="no" ${dfv('df_frac')!=='yes'?'selected':''}>No (counted as 1)</option><option value="yes" ${dfv('df_frac')==='yes'?'selected':''}>Yes (needs its measured recovery and retentate mass)</option></select></div>
+    ${field('df_pprice','Protein price (USD per g)','number','min="0" step="any"',dfv('df_pprice'))}
+    ${field('df_pepsin','Pepsin price (USD per g)','number','min="0" step="any"',dfv('df_pepsin'))}
+    ${field('df_trypsin','Trypsin price (USD per g)','number','min="0" step="any"',dfv('df_trypsin'))}
+    ${field('df_chymo','Chymotrypsin price (USD per g)','number','min="0" step="any"',dfv('df_chymo'))}
+    ${field('df_salt','Added salt, ASSUMED (fraction of dry solids)','number','min="0" max="1" step="any"',dfv('df_salt'))}
+    ${field('df_enz','Residual enzyme, ASSUMED (fraction of dry solids)','number','min="0" max="1" step="any"',dfv('df_enz'))}
+    </div></fieldset>
+    <fieldset><legend>Formulation intelligence inputs</legend><div class="grid">
+    ${field('df_fill','Capsule fill or tablet mass, ASSUMED (mg)','number','min="0" step="any"',dfv('df_fill'))}
+    ${field('df_maxu','Most units per serving, ASSUMED','number','min="1" step="1"',dfv('df_maxu'))}
+    </div></fieldset>
+    <button class="b" onclick="assessD()">Assess production (D)</button><button class="b" onclick="assessF()">Build formulation matrix (F)</button>
+    <p class="muted">${esc(dfMsg)}</p></section>
+    ${dfOut.d?productionView(dfOut.d):''}${dfOut.f?formulationView(dfOut.f):''}`;
+  }
+  if(tab===6){
+    const rows=results[r.id];
+    if(rows&&rows.length&&!rows.some(h=>h.id===dfForm.df_id))dfForm.df_id=rows[0].id;
+    v=!rows?`<section><h2>Experimental data · ${esc(r.name)}</h2><p class="muted">Needs a finished run. Press Run all saved conditions in Hydrolysis design, then open this page once the run has succeeded.</p></section>`:`<section><h2>Experimental data (Module E) · ${esc(r.name)}</h2>${jobLine(r)}${eMsg?`<div id="emsg" class="notice">${esc(eMsg)}</div>`:''}
+    <p class="muted">Measurements and peptide lists of one lot of a final hydrolysate. Modules D and F read them and never write. Real data and TEST DATA are never combined, a correction replaces a row and both stay in the history.</p>
+    <fieldset><legend>Hydrolysate and lot</legend><div class="grid">
+    <div><label for="df_id">Hydrolysate</label><select id="df_id" onchange="dfForm.df_id=this.value;eLoad()">${rows.map(h=>`<option value="${esc(h.id)}" ${h.id===dfv('df_id')?'selected':''}>#${h.ranking.rank} ${esc(h.protein.accession||h.protein.protein_id)} · ${esc(pathwayOf(h.condition.pathway).label)} · ${esc(h.condition_id)}</option>`).join('')}</select></div>
+    ${field('df_lot','Lot id (one independent production run)','text','',dfv('df_lot'))}
+    </div></fieldset>
+    <fieldset><legend>Record one measurement</legend>${eFields()}</fieldset>
+    <button class="b" onclick="eMeasure()">Save measurement</button>
+    <fieldset style="margin-top:14px"><legend>Record a peptide list (LC-MS/MS, OBSERVED)</legend>
+    <label for="pl_text">One peptide per line: sequence, raw intensity, relative abundance %, charge[, m/z]. The abundances add up to 100.</label><textarea id="pl_text" rows="5" placeholder="AVQVK,60000,60,2&#10;LQSGK,40000,40,2">${esc(eForm.pl_text??'')}</textarea>
+    <div class="grid">${field('pl_method','Method','text','',eForm.pl_method||'')}
+    <div><label for="pl_state">Digestion state</label><select id="pl_state">${['none','before','after'].map(s=>`<option ${s===eForm.pl_state?'selected':''}>${s}</option>`).join('')}</select></div>
+    <div><label for="pl_test">Data</label><select id="pl_test"><option value="false">Real</option><option value="true">TEST DATA</option></select></div></div>
+    <button class="b" onclick="ePeptideList()">Save peptide list</button></fieldset>
+    </section>
+    ${eView()}`;
+  }
+  if(tab===7){
+    v=`<section><h2>Release acceptance tracker · ${esc(r.name)}</h2>${checks.map((x,j)=>`<label><input type="checkbox" ${ck()[x]?'checked':''} onchange="setCheck(${j},this.checked)"> ${esc(x)}</label>`).join('')}
+    <p class="muted">Manual tracking only; checking an item does not execute a test.</p></section>
+    <section><h2>Deployment contracts</h2>${table(['Service','Proposed contract'],[['POST /hydrolysis/run','Run ID, scenario ID, engine, protein, conditions, model version'],['POST /optimization/run','Run ID, targets, bounds, constraints'],['GET /runs/{id}','Status, warnings, artifacts, provenance'],['POST /experiments/import','Run ID, candidate ID, endpoint, units, conditions, evidence'],['POST /experiments/review','Run ID, reviewer, decision, versioned mapping']])}
+    <button class="b" onclick="exportJson()">Export active run (JSON)</button><button class="b s" onclick="window.print()">Print / save PDF</button></section>`;
+  }
+  $('view').innerHTML=v;
+  bind();
+  if(tab===6&&$('em_type')){const key=run().job.job_id+'|'+dfForm.df_id;if(dfForm.df_id&&eOut.recordsFor!==key){eOut.recordsFor=key;eOut.records=eOut.summary=eOut.derived=null;eLoad()}}
+}
+function statusTag(s){
+  const j=(run()||{}).job;
+  if(!s.lastRunAt)return tag('NOT RUN','w');
+  return j?tag(j.run_state.toUpperCase()+(runActivity(j)&&j.run_state!=='succeeded'?' · '+runActivity(j):''),j.run_state==='succeeded'?'g':['failed','cancelled','abandoned'].includes(j.run_state)?'r':'w'):tag('SUBMITTED','w');
+}
+// ---- pipeline API: results are read from it when shown and are not saved here ----
+const DONE=['succeeded','failed','cancelled','abandoned'];
+const results={},comps={},timers={};
+const apiError=d=>typeof d==='string'?d:Array.isArray(d)?d.map(e=>(e.loc||[]).slice(1).join('.')+': '+e.msg).join(' | '):d&&d.message?d.message:JSON.stringify(d);
+const hash=s=>{let h=5381;for(const c of s)h=((h*33)^c.charCodeAt(0))>>>0;return h.toString(36)};
+const conditionOf=s=>({pathway:s.pathway,stages:s.stages.map(st=>({ph:+st.ph,temperature_c:st.temp,time_min:st.time})),enzyme_ratio_pct:s.ratio,protein_concentration_g_per_l:s.conc,termination:s.stop});
+async function api(path,opts){const r=await fetch(API_BASE+path,opts),d=await r.json();if(!r.ok)throw new Error(apiError(d.detail));return d}
+async function runAll(){
+  const r=run(),sc=inRun(state.scenarios).filter(s=>s.pathway&&s.stages);
+  if(!sc.length){runMsg='No saved conditions in this run.';render();return}
+  const conditions=[...new Map(sc.map(s=>[JSON.stringify(conditionOf(s)),conditionOf(s)])).values()];  // the same condition twice would be refused
+  const body={request_id:r.id+'-'+hash(JSON.stringify(conditions)),workspace:'hydrolysate',fasta:r.fasta||'>'+r.name.replace(/\s+/g,'_')+'\n'+r.sequence+'\n',food_source:r.food_source,conditions};
+  runMsg='Submitting...';render();
+  try{
+    const d=await api('/api/v1/jobs/food/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const now=new Date().toISOString();sc.forEach(s=>s.lastRunAt=now);
+    r.job={job_id:d.job_id,request_id:body.request_id,condition_ids:d.condition_ids,run_state:'submitted',stage:''};
+    delete results[r.id];runMsg='Submitted '+conditions.length+' condition(s) as one run. Open Composition & ranking for the result.';save();render();poll(r.id);
+  }catch(e){runMsg='Not submitted: '+e.message;render()}
+}
+async function poll(id){
+  clearTimeout(timers[id]);const r=state.runs.find(x=>x.id===id);if(!r||!r.job)return;
+  try{
+    if(!DONE.includes(r.job.run_state)){const s=await api('/api/v1/jobs/food/'+r.job.job_id+'/status');Object.assign(r.job,{run_state:s.run_state,stage:s.stage,stage_label:s.stage_label,step:s.step,steps:s.steps,progress:s.progress,error:s.error});save()}
+    if(r.job.run_state==='succeeded'&&!results[id])results[id]=(await api('/api/v1/jobs/food/'+r.job.job_id+'/hydrolysates')).hydrolysates;
+    r.job.fetchError=''
+  }catch(e){r.job.fetchError=e.message}
+  if((tab===0||tab===3)&&state.active===id)render();
+  if(!DONE.includes(r.job.run_state))timers[id]=setTimeout(()=>poll(id),3000);
+}
+async function showComposition(hid){
+  const r=run();comps[hid]={loading:true};render();
+  try{comps[hid]=await api('/api/v1/jobs/food/'+r.job.job_id+'/hydrolysates/'+encodeURIComponent(hid)+'/composition?limit=15')}catch(e){comps[hid]={error:e.message}}
+  render();
+}
+const pct=x=>x==null?'—':(+x).toFixed(1);
+function rankingTable(r){
+  const rows=results[r.id];
+  if(!rows)return '';
+  const ep=(h,k)=>h.endpoints.summaries[k].mass_fraction_pct,g=h=>h.endpoints.glp1_activity;
+  return table(['Rank','Protein','Condition','GLP-1 positive %','GLP-1 µmol/g protein','Aggregation-prone %','Cytotoxic %','Soluble %','Bitter %','Pareto front',''],rows.map(h=>[h.ranking.rank,h.protein.accession||h.protein.protein_id,{html:esc(pathwayOf(h.condition.pathway).label)+'<br><span class="muted">'+esc(h.condition_id)+'</span>'},pct(g(h).positive_fraction_pct),g(h).positive_yield_umol_per_g==null?'—':(+g(h).positive_yield_umol_per_g).toFixed(1),pct(ep(h,'aggregation')),pct(ep(h,'toxicity')),pct(ep(h,'solubility')),pct(ep(h,'bitterness')),h.ranking.front,{html:`<button class="b s" onclick="showComposition('${esc(h.id)}')">Composition</button>`}]))
+   +Object.entries(comps).filter(([id])=>rows.some(h=>h.id===id)).map(([id,c])=>c.loading?'<p class="muted">Loading '+esc(id)+'...</p>':c.error?'<p class="muted">'+esc(c.error)+'</p>':`<h3>${esc(id)}</h3><p>Degree of hydrolysis ${c.stage_dh.map(x=>pct(100*x)+' %').join(' → ')} · ${c.n_fragments} distinct fragments · mean cleavage probability ${c.cleavage_probability_mean.toFixed(3)}</p>`+table(['Fragment','Length','Mass (Da)','Copies per protein','Mass share %'],c.fragments.map(f=>[f.sequence,f.length,f.molecular_weight.toFixed(1),f.copies.toFixed(3),pct(100*f.mass_fraction)]))).join('');
+}
+function setCheck(j,v){if(!state.active)return;ck()[checks[j]]=v;save()}
+function loadDemo(){$('seq').value='>illustrative_sequence_not_food_reference\nACDEFGHIKLMNPQRSTVWYKRACDFWY'}
+// The proteins of a run (runs saved before several were allowed have the one sequence); a label is the accession of its header and the length.
+// One pasted sequence, with or without a FASTA header; null when it is empty, has several records or a residue outside the 20 standard amino acids.
+const parseSeq=raw=>{const lines=raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean),h=lines.filter(l=>l.startsWith('>')),s=lines.filter(l=>!l.startsWith('>')).join('').replace(/\s/g,'').toUpperCase();return !s||h.length>1||!/^[ACDEFGHIKLMNPQRSTVWY]+$/.test(s)?null:{s,label:(h.length?h[0].slice(1).split(/\s+/)[0]:'pasted sequence')+' · '+s.length+' aa'}};
+const proteinsOf=r=>r.proteins||[{h:'',s:r.sequence}];
+const proteinLabel=(p,r)=>(p.h?p.h.slice(1).split(/\s+/)[0]:r.name)+' · '+p.s.length+' aa';
+const runActivity=j=>j.stage_label?j.stage_label+(j.step&&j.steps?` (${j.step} of ${j.steps})`:'')+(j.progress!=null&&j.run_state!=='succeeded'?' · '+Math.round(100*j.progress)+' %':''):(j.stage&&j.stage!=='pending'?j.stage:'');  // what a run is doing, in words
+// The pipeline's ids of a run: the job the API made and the request id it was made from (the run's own R- id exists only in this browser).
+const jobLine=r=>r.job?`<p class="muted">Job id: <code>${esc(r.job.job_id)}</code> · request id: <code>${esc(r.job.request_id)}</code></p>`:'';
+let tseqDraft='';
+function fillSeq(k){if(k==='')return;const r=run(),p=proteinsOf(r)[+k];tseqDraft=(p.h?p.h+'\n':'')+p.s;$('tseq').value=tseqDraft}
+function createRun(){
+  const name=$('rn').value||'Untitled',recs=[];let cur=null;
+  $('seq').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach(l=>{
+    if(l.startsWith('>')){cur={h:l,s:''};recs.push(cur)}
+    else{if(!cur){cur={h:'',s:''};recs.push(cur)}cur.s+=l.replace(/\s/g,'').toUpperCase()}
+  });
+  const bad=recs.findIndex(x=>!x.s||!/^[ACDEFGHIKLMNPQRSTVWY]+$/.test(x.s));
+  if(!recs.length||bad>=0){$('msg').textContent=recs.length?'Protein '+(bad+1)+' has no sequence or a residue that is not one of the 20 standard amino acids.':'Enter a protein sequence.';return}
+  const fsrc=$('fsrc').value.trim();if(!fsrc){$('msg').textContent='Enter the food source.';return}
+  const fasta=recs.map((x,k)=>(x.h||'>'+name.replace(/\s+/g,'_')+(recs.length>1?'_'+(k+1):''))+'\n'+x.s).join('\n')+'\n';
+  const id='R-'+Date.now();
+  state.runs.push({id,name,sequence:recs[0].s,proteins:recs.map(x=>({h:x.h,s:x.s})),fasta,n_proteins:recs.length,food_source:fsrc});state.active=id;save();go(2);
+}
+function bind(){
+  const f=(id,fn)=>{if($(id))$(id).onsubmit=e=>{e.preventDefault();fn()}};
+  f('scn',()=>{
+    const r=run();if(!r)return;
+    const path=pathwayOf($('enz').value),q={conc:quantity('conc'),ratio:quantity('ratio')};
+    const stages=path.stages.map((st,k)=>({enzymes:st.enzymes,phase:st.phase,ph:val('ph'+k),entered:{temp:quantity('temp'+k),time:quantity('time'+k)}}));
+    const bad=stages.map((st,k)=>!st.entered.temp||st.entered.temp.value<=-273.15?`Stage ${k+1}: temperature must be above absolute zero.`:!st.entered.time||st.entered.time.value<0?`Stage ${k+1}: duration must be zero or more.`:'').find(Boolean)||(!q.conc||q.conc.value<=0?'Protein concentration must be above zero.':!q.ratio||q.ratio.value<0?'Enzyme / protein ratio must be zero or more.':'');
+    if(bad){msg=bad;render();return}
+    stages.forEach(st=>{st.temp=st.entered.temp.value;st.time=st.entered.time.value});
+    const s={id:'S-'+Date.now(),runId:r.id,pathway:path.id,enzyme:path.label,engine:$('engine').value,stages,conc:q.conc.value,ratio:q.ratio.value,entered:{conc:q.conc,ratio:q.ratio},stop:val('stop')};
+    msg='Condition saved, not run.';
+    state.scenarios.push(s);save();render();
+  });
+  f('tgt',async()=>{
+    const r=run(),mwc=quantity('mwc'),pr=parseSeq($('tseq').value);
+    if(!pr){msg='Enter one valid protein sequence using the 20 standard amino acids.';render();return}
+    const q={id:'T-'+Date.now(),runId:r.id,protein:pr.label,tdh:+val('tdh'),pathway:$('tpath').value,maxEdits:+$('tedits').value,mwc,frac:val('frac'),bounds:val('bounds'),budget:val('budget'),busy:true};
+    state.targets.push(q);msg='';render();
+    try{q.result=await api('/api/v1/food/hydrolysate/inverse-design',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sequence:pr.s,pathway:q.pathway,target_dh_pct:q.tdh,max_edits:q.maxEdits})})}catch(e){q.error=e.message}
+    q.busy=false;save();render();
+  });
+  f('ev',()=>{state.evidence.push({id:'E-'+Date.now(),runId:state.active,cand:$('cand').value,lot:val('lot'),endpoint:val('endpoint'),meas:val('meas'),units:val('units'),cond:val('cond'),cite:val('cite'),etype:$('etype').value,overlap:$('ovl').value});save();render()});
+}
+// ---- Modules D and F of one hydrolysate lot: the form is kept here so a re-render does not lose it ----
+const dfForm={},dfOut={};let dfMsg='';
+const dfv=id=>dfForm[id]??'';
+const DF_FIELDS=['df_id','df_lot','df_set','df_spec','df_marker','df_serv','df_vol','df_mass','df_frac','df_pprice','df_pepsin','df_trypsin','df_chymo','df_salt','df_enz','df_fill','df_maxu'];
+const dfRead=()=>{DF_FIELDS.forEach(k=>{if($(k))dfForm[k]=$(k).value.trim()})};
+const num=k=>dfForm[k]===''||dfForm[k]==null?null:+dfForm[k];
+function dfShared(){
+  const spec=dfForm.df_spec||'marker_peptide';
+  if(!dfForm.df_id)throw new Error('Choose a hydrolysate.');
+  if(!dfForm.df_lot)throw new Error('Enter the lot id.');
+  if(spec==='marker_peptide'&&!dfForm.df_marker)throw new Error('Enter the marker peptide sequence, or choose GLP-1 activity.');
+  return {candidate_id:dfForm.df_id,lot_id:dfForm.df_lot,potency_spec:spec,marker_peptide:spec==='marker_peptide'?dfForm.df_marker.toUpperCase():null,serving_mass_g:num('df_serv'),dissolving_volume_ml:num('df_vol'),added_salt_estimate:num('df_salt'),residual_enzyme_estimate:num('df_enz'),test_data:dfForm.df_set==='test'};
+}
+async function dfCall(kind,body){
+  const r=run();dfMsg='Calculating...';render();
+  try{dfOut[kind[0]]=await api('/api/v1/jobs/food/'+r.job.job_id+'/'+kind[1],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});dfMsg=''}
+  catch(e){dfMsg='Not calculated: '+e.message}
+  render();
+}
+function assessD(){
+  dfRead();let b;try{b=dfShared()}catch(e){dfMsg=e.message;render();return}
+  const prices={};[['Pepsin','df_pepsin'],['Trypsin','df_trypsin'],['Chymotrypsin','df_chymo']].forEach(([n,k])=>{if(num(k)!=null)prices[n.toLowerCase()]=num(k)});
+  Object.assign(b,{available_mass_mg:num('df_mass'),fractionation_applied:dfForm.df_frac==='yes',protein_price_per_g:num('df_pprice'),enzyme_prices_per_g:prices});
+  dfCall(['d','hydrolysate-production-assessment'],b);
+}
+function assessF(){
+  dfRead();let b;try{b=dfShared()}catch(e){dfMsg=e.message;render();return}
+  Object.assign(b,{fill_mass_mg:num('df_fill'),max_units_per_serving:num('df_maxu')});
+  dfCall(['f','hydrolysate-formulation-assessment'],b);
+}
+// Plain numbers: no scientific notation, no trailing zeros (8000, 10, 0.0000001).
+const fnum=x=>{
+  if(x==null)return 'UNKNOWN';
+  x=+x;if(Number.isInteger(x))return String(x);
+  const a=Math.abs(x),digits=a>=100?1:a>=1?3:a>=0.01?4:a>=0.0001?6:9;
+  return x.toFixed(digits).replace(/\.?0+$/,'')||'0';
+};
+const signed=x=>x==null?'UNKNOWN':(x>0?'+':'')+fnum(x);
+let curTest=false;  // the data set being shown: a TEST DATA figure carries the badge
+const TESTBADGE=' <span class="tag w">TEST DATA</span>';
+const bas=b=>b?{html:tag(b,b==='MEASURED'||b==='OBSERVED'?'g':'w').html+(curTest?TESTBADGE:'')}:tag('NONE','r');
+const fig=f=>[fnum(f.value),bas(f.basis)];
+const mi=m=>m.n?[fnum(m.mean)+(m.sd!=null?' ± '+fnum(m.sd):'')+' (n='+m.n+')',bas(m.basis)]:['not measured',tag('NONE','r')];
+const est=m=>m.n?mi(m):m.mean!=null?[fnum(m.mean),bas(m.basis)]:['UNKNOWN',tag('NONE','r')];
+const ecLabel={EC50:'EC50',minimum_effective_concentration:'minimum effective concentration'};
+function productionView(d){
+  curTest=!!d.request.test_data;
+  const y=d.yield_chain,m=d.mass_balance,c=d.composition,p=d.potency,s=d.serving,k=d.cost,bt=d.batches,dh=d.degree_of_hydrolysis,ec=p.effective_concentration;
+  const skipped=y.fractionation==='not_applied',stepRow=(name,x,word)=>[name,skipped?word:x.n?fnum(x.mean)+(x.sd!=null?' ± '+fnum(x.sd):'')+' (n='+x.n+')':'not measured',skipped?tag('ASSUMED','w'):x.n?bas(x.basis):tag('NONE','r')];
+  const batch=(n,b)=>[n,b.n_batches,fnum(b.mean),fnum(b.sd),fnum(b.cv),b.cv_within_limit==null?'—':b.cv_within_limit?'yes':'no',tag(b.status.replace(/_/g,' '),b.status==='reproducible'?'g':b.status==='preliminary'?'w':'r')];
+  const dhRows=[['Measured degree of hydrolysis (%)',...mi(dh.measured_percent)],['Predicted degree of hydrolysis (%, simulation)',dh.predicted_percent==null?'UNKNOWN':fnum(dh.predicted_percent),dh.predicted_basis?tag(dh.predicted_basis,'w'):tag('NONE','r')],
+    ['Error, measured − predicted (percentage points)',signed(dh.error_points),''],['Relative error, |measured − predicted| ÷ measured',dh.relative_error==null?'UNKNOWN':fnum(100*dh.relative_error)+' %',''],
+    ['Prediction flag',dh.prediction_flag?{html:tag(dh.prediction_flag,'r').html}:'—',{html:'<span class="muted">gap threshold '+fnum(dh.gap_threshold)+' ('+esc(dh.gap_threshold_status)+'); flags the prediction method only</span>'}]];
+  const ecRows=ec.measured.mean!=null?[['Effective concentration (mg/mL)',fnum(ec.measured.mean)+' · '+ecLabel[ec.derivation],bas('MEASURED')],['How it was found',{html:esc(ec.method)+'<br><span class="muted">'+ec.source_ids.map(esc).join(', ')+'</span>'},'']]:[['Effective concentration (mg/mL)','UNKNOWN',tag('NONE','r')],['Why',ec.why_not||'no GLP-1 measurements','']];
+  const costRow=(n,f,unit,how='')=>[n,fnum(f.value),unit,f.basis?bas(f.basis):'from prices',how];
+  return `<section><h2>Module D · production assessment · ${esc(d.request.candidate_id)} · lot ${esc(d.request.lot_id)}${curTest?TESTBADGE:''}</h2><p class="muted">Dry-solids basis. A figure is unknown when an input it needs is missing; a figure worked out from others takes the weakest label of its inputs.</p>
+  <h3>Degree of hydrolysis</h3>${table(['Item','Value','Label'],dhRows)}
+  <h3>Yield chain · fractionation ${esc(y.fractionation_status)}</h3>${table(['Step','Value','Label'],[['Soluble fraction (recovery)',...mi(y.soluble_fraction)],stepRow('Fractionation recovery',y.fractionation_recovery,'not applied (counted as 1)'),['Drying recovery',...mi(y.drying_recovery)],['Soluble hydrolysate (mg)',...fig(y.soluble_hydrolysate_mg)],['Fraction kept (mg)',...fig(y.fraction_kept_mg)],['Dry ingredient (mg)',...fig(y.dry_ingredient_mg)],['Overall yield (g per g protein)',...fig(y.overall_yield_g_per_g)]])}
+  <h3>Mass balance · g, dry basis</h3>${table(['Stream','Value','Label'],[['Input',...mi(m.input_g)],['Ingredient',...mi(m.ingredient_g)],['Pellet discarded at solubilization',...mi(m.pellet_g)],stepRow('Retentate discarded at fractionation',m.retentate_g,'not applied (counted as 0)'),['Drying loss',...mi(m.drying_loss_g)],['Closure %',...fig(m.closure_percent)],['Unaccounted %',...fig(m.unaccounted_percent)]])}
+  <h3>Composition · mass_fraction</h3>${table(['Component','Value','Basis','Label'],[['Protein content',...mi(c.protein_content).slice(0,1),'dry',mi(c.protein_content)[1]],['Moisture',mi(c.moisture)[0],'as is',mi(c.moisture)[1]],['Ash',mi(c.ash)[0],'dry',mi(c.ash)[1]],['Added salt',est(c.added_salt)[0],'dry',est(c.added_salt)[1]],['Residual enzyme',est(c.residual_enzyme)[0],'dry',est(c.residual_enzyme)[1]]])}
+  <h3>Potency · ${esc(p.specification.replace('_',' '))}</h3>${table(['Item','Value','Label'],[['Potency ('+p.unit+')',...fig(p.value)],['Marker peptide',p.marker_peptide||'—',''],['Marker observed by LC-MS/MS',p.marker_observed==null?'—':p.marker_observed?'yes':'no',''],['Marker content (mg/g, dry basis)',...(p.marker_content_mg_per_g?mi(p.marker_content_mg_per_g):['—','']) ],...ecRows])}
+  <h3>Serving</h3>${table(['Serving g','Dissolved in mL','Resulting mg/mL','Effective mg/mL'],[[fnum(s.serving_mass_g),fnum(s.dissolving_volume_ml),fnum(s.resulting_mg_per_ml),fnum(s.effective_concentration_mg_per_ml)]])}<p class="muted">${esc(s.note)}</p>
+  <h3>Cost · ${esc(k.scope)}</h3>${table(['Item','Value','Unit','Label','How'],[costRow('Protein',k.protein,'USD'),...k.enzymes.map(e=>costRow(e.enzyme,e.cost,'USD',e.derivation)),costRow('Enzymes total',k.enzyme,'USD'),costRow('Total',k.total,'USD'),costRow('Per g dry ingredient',k.per_g_dry_ingredient,'USD / g'),costRow('Per effective dose',k.per_effective_dose,'USD / dose')])}
+  <h3>Batch variability · at least ${bt.min_batches} batches, CV limit ${fnum(bt.cv_limit)}</h3>${table(['Quantity','Batches','Mean','SD','CV','Within limit','Status'],[batch('Overall yield',bt.overall_yield_g_per_g),batch('Degree of hydrolysis %',bt.degree_of_hydrolysis_percent),batch('Potency',bt.potency)])}
+  <h3>Peptide lists as made (OBSERVED)</h3>${table(['Lot','Runs','Peptides'],d.fingerprint.lots.map(l=>[l.lot_id,l.n_runs,l.n_peptides]))}${table(['Lot A','Lot B','Cosine similarity'],d.fingerprint.similarity.map(x=>[x.lot_a,x.lot_b,fnum(x.cosine)]))}<p class="muted">Lowest pair ${fnum(d.fingerprint.min_cosine)} · mean ${fnum(d.fingerprint.mean_cosine)}</p>
+  ${d.notes.map(n=>'<p class="muted">'+esc(n)+'</p>').join('')}</section>`;
+}
+function setOwner(key,value){state.owners=state.owners||{};state.owners[key]=value;save()}
+function formulationView(f){
+  const cls=c=>c==='HIGH'?'g':c==='MEDIUM'?'w':'r',owners=state.owners||{},test=!!f.test_data;
+  const shown=x=>x.value==null?'UNKNOWN':fnum(x.value)+(x.sd!=null?' ± '+fnum(x.sd):'')+(x.unit?' '+x.unit:'')+(x.source==='MEASURED'?'':' (assumed)');
+  const tr=x=>{
+    const key=[f.candidate_id,f.lot_id,x.item,x.form,x.variant||''].join('|'),why=x.flag||x.reason||x.note||'';
+    return `<tr><td>${esc(x.attribute)}</td><td>${x.emphasis?'<b>':''}${esc(x.item.replace(/_/g,' '))}${x.variant&&x.variant!==x.item?' <span class="muted">'+esc(x.variant)+'</span>':''}${x.emphasis?'</b>':''}</td><td>${esc(x.form.replace(/_/g,' '))}</td>`
+      +`<td>${esc(shown(x))}${x.value!=null&&(x.is_test_data||test)?TESTBADGE:''}</td><td>${x.predicted_value==null?'—':esc(fnum(x.predicted_value))}</td><td>${tag(x.source,x.source==='MEASURED'?'g':x.source==='UNKNOWN'?'r':'w').html}${x.derived?' <span class="muted">derived</span>':''}</td>`
+      +`<td>${x.confidence==='NONE'?'—':tag(x.confidence,cls(x.confidence)).html}</td><td>${esc(x.test_needed||'—')}</td><td><input data-k="${esc(key)}" value="${esc(owners[key]||'')}" oninput="setOwner(this.dataset.k,this.value)" placeholder="unassigned"></td><td>${esc(x.status.replace(/_/g,' '))}</td><td>${esc(why)||'—'}</td><td>${esc(x.basis?x.basis.replace('_',' '):'—')}</td></tr>`;
+  };
+  const head=['Attribute','Item','Form','Measured value','Predicted value','Source','Confidence','Test needed','Owner','Status','Flag','Basis'];
+  const lastBitter=f.rows.map(x=>x.item).lastIndexOf('bitterness');
+  const body=f.rows.map((x,i)=>tr(x)+(i===lastBitter&&f.context.bitterness?`<tr><td colspan="${head.length}" class="muted">${esc(f.context.bitterness)}</td></tr>`:'')).join('');
+  return `<section><h2>Module F · formulation matrix · ${esc(f.candidate_id)} · lot ${esc(f.lot_id)}${test?TESTBADGE:''}</h2><div class="tw"><table><thead><tr>${head.map(h=>'<th>'+esc(h)+'</th>').join('')}</tr></thead><tbody>${body}</tbody></table></div>
+  ${f.notes.map(n=>'<p class="muted">'+esc(n)+'</p>').join('')}</section>`;
+}
+// ---- Module E of one hydrolysate lot: measurements and peptide lists are saved through the API; summaries are read from it ----
+// What each measurement type needs: its units and the fields beyond type, value, unit and method. Only these are shown and sent.
+const STEPS_RECOVERY=['solubilization','fractionation','drying'],STEPS_MASS=['input','solubilization','fractionation','drying','ingredient'];
+const COND={ph:['ph','pH','em_ph'],temp:['temperature_c','Temperature (°C)','em_temp'],time:['time_h','Time (h)','em_time'],rh:['relative_humidity_pct','Relative humidity (%)','em_rh'],medium:['medium','Medium','em_medium']};
+const ETYPES={
+  degree_of_hydrolysis:{units:['percent']},
+  process_recovery:{units:['fraction'],step:STEPS_RECOVERY},
+  process_mass:{units:['g'],step:STEPS_MASS,basis:1},
+  composition:{units:['mass_fraction'],analyte:['protein','moisture','ash','salt'],basis:1},
+  marker_content:{units:['mg/g'],analyte:'Marker peptide sequence',basis:1,state:1},
+  contaminant_level:{units:['ppm'],analyte:'Contaminant (residual_enzyme for the residual enzyme)',form:1},
+  hygroscopicity:{units:['percent_gain'],cond:['rh','temp','time'],form:1},
+  water_activity:{units:['unitless'],cond:['temp'],form:1},
+  turbidity:{units:['NTU'],cond:['ph','temp'],form:1},
+  powder_flow:{units:['degrees'],form:1},
+  solubility:{units:['mg/mL'],cond:['ph','temp'],form:1},
+  stability:{units:['percent_remaining'],cond:['temp','time','rh'],form:1},
+  dissolution_time:{units:['minutes'],cond:['ph','temp','medium'],form:1},
+  bitterness:{units:['panel_score'],form:1},
+  content_uniformity:{units:['percent_of_label_claim'],form:1},
+  microbial_count:{units:['CFU/g'],form:1},
+  fingerprint_similarity:{units:['fraction']},
+  cell_viability:{units:['percent'],cell:1},
+  glp1_secretion:{units:['pg/mL','pM','fold_over_control'],glp1:1}
+};
+const eForm={},eOut={};let eMsg='';
+const eVal=id=>$(id)?$(id).value.trim():'';
+function eRender(){render();const m=$('emsg');if(m&&m.scrollIntoView)m.scrollIntoView({block:'center'})}
+function eRead(){dfRead();['em_type','em_value','em_unit','em_method','em_step','em_analyte','em_basis','em_state','em_ph','em_temp','em_time','em_rh','em_medium','em_pform','em_qc','em_exp','em_test','em_replaces','em_conc','em_cunit','em_cell','em_form','em_viab','em_veh','em_pos','pl_text','pl_method','pl_state','pl_test'].forEach(k=>{if($(k))eForm[k]=$(k).value.trim()})}
+function eCheckLot(){if(!dfForm.df_id)throw new Error('Choose a hydrolysate.');if(!dfForm.df_lot)throw new Error('Enter the lot id.')}
+const eUrl=(tail)=>'/api/v1/jobs/food/'+run().job.job_id+'/'+tail;
+async function ePost(tail,body,what){
+  eMsg='Saving...';eRender();
+  try{const d=await api(eUrl(tail),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});eMsg=what(d);await eLoad()}
+  catch(e){eMsg='Not saved: '+e.message}
+  eRender();
+}
+async function ePost(tail,body,what){
+  eMsg='Saving...';eRender();
+  try{const d=await api(eUrl(tail),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});eMsg=what(d);await eLoad()}
+  catch(e){eMsg='Not saved: '+e.message}
+  eRender();
+}
+function eType(){eRead();render()}
+function eCancelReplace(){eForm.em_replaces='';eMsg='';render()}
+// The fields of the measurement form for the chosen type.
+function eFields(){
+  const type=ETYPES[eForm.em_type]?eForm.em_type:'degree_of_hydrolysis',s=ETYPES[type];
+  const pick=(id,label,opts,blank)=>`<div><label for="${id}">${label}</label><select id="${id}">${blank?'<option value=""></option>':''}${opts.map(o=>`<option ${o===eForm[id]?'selected':''}>${o}</option>`).join('')}</select></div>`;
+  const unit=s.units.includes(eForm.em_unit)?eForm.em_unit:s.units[0];
+  let h=`<div class="grid"><div><label for="em_type">Type</label><select id="em_type" onchange="eType()">${Object.keys(ETYPES).map(t=>`<option ${t===type?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div><label for="em_value">Value</label><input id="em_value" type="number" step="any" value="${esc(eForm.em_value??'')}"></div>
+    <div><label for="em_unit">Unit</label><select id="em_unit">${s.units.map(u=>`<option ${u===unit?'selected':''}>${u}</option>`).join('')}</select></div>
+    ${field('em_method','Method','text','',eForm.em_method||'')}</div>`;
+  const row=[];
+  if(s.step)row.push(pick('em_step','Process step (required)',s.step,true));
+  if(Array.isArray(s.analyte))row.push(pick('em_analyte','Analyte (required)',s.analyte,true));
+  else if(s.analyte)row.push(field('em_analyte',s.analyte+' (required)','text','',eForm.em_analyte||''));
+  if(s.basis)row.push(pick('em_basis','Basis (required)',['dry','as_is'],true));
+  if(s.state)row.push(pick('em_state','Digestion state',['none','before','after'],true));
+  (s.cond||[]).forEach(k=>row.push(field(COND[k][2],COND[k][1],k==='medium'?'text':'number',k==='medium'?'':'step="any"',eForm[COND[k][2]]??'')));
+  if(s.form)row.push(pick('em_pform','Product form (leave empty for a property of the hydrolysate itself)',['tablet_capsule','powder_sachet','ready_to_drink'],true));
+  if(s.cell||s.glp1)row.push(field('em_cell','Cell model','text','',eForm.em_cell||'STC-1'));
+  if(s.glp1)row.push(pick('em_form','GLP-1 form',['active','total']),field('em_conc','Concentration (required)','number','step="any" min="0"',eForm.em_conc??''),pick('em_cunit','Concentration unit',['mg/mL','ug/mL']),field('em_viab','Cell viability (%)','number','step="any" min="0" max="100"',eForm.em_viab??''),field('em_veh','Vehicle readings, comma separated (in the first save of an experiment)','text','',eForm.em_veh||''),field('em_pos','Positive control reading (in the first save of an experiment)','number','step="any"',eForm.em_pos??''));
+  if(row.length)h+=`<div class="grid">${row.join('')}</div>`;
+  h+=`<div class="grid">${pick('em_qc','QC',['pending','passed','failed'])}${pick('em_test','Data',['real','TEST DATA'])}${field('em_exp','Add to experiment (optional experiment id)','text','',eForm.em_exp||'')}</div>`;
+  if(eForm.em_replaces)h+=`<div class="notice">Correcting <b>${esc(eForm.em_replaces)}</b>: the new value replaces it and the old row stays in the history. <input type="hidden" id="em_replaces" value="${esc(eForm.em_replaces)}"> <button class="b s" onclick="eCancelReplace()">Cancel correction</button></div>`;
+  return h;
+}
+function eMeasure(){
+  eRead();
+  try{eCheckLot()}catch(e){eMsg=e.message;eRender();return}
+  const type=ETYPES[eForm.em_type]?eForm.em_type:'degree_of_hydrolysis',s=ETYPES[type],value=parseFloat(eForm.em_value);
+  if(isNaN(value)){eMsg='Enter a value.';eRender();return}
+  const need=[[s.step,eForm.em_step,'a process step'],[s.analyte,eForm.em_analyte,'an analyte'],[s.basis,eForm.em_basis,'a basis (dry or as_is)'],[s.glp1,eForm.em_conc,'a concentration']].filter(([has,v])=>has&&(v===''||v==null)).map(x=>x[2]);
+  if(need.length){eMsg=type+' needs '+need.join(' and ')+'.';eRender();return}
+  const m={candidate_id:dfForm.df_id,lot_id:dfForm.df_lot,type,value,unit:eForm.em_unit||s.units[0],method:eForm.em_method||'unspecified',qc_status:eForm.em_qc||'pending',material_type:'hydrolysate'};
+  if(s.step)m.process_step=eForm.em_step;
+  if(s.analyte)m.analyte=type==='marker_content'?eForm.em_analyte.toUpperCase():eForm.em_analyte;
+  if(s.basis)m.basis=eForm.em_basis;
+  if(s.form&&eForm.em_pform)m.product_form=eForm.em_pform;
+  if(eForm.em_replaces)m.replaces=eForm.em_replaces;
+  const c={};
+  if(s.state&&eForm.em_state)c.digestion_state=eForm.em_state;
+  (s.cond||[]).forEach(k=>{const v=eForm[COND[k][2]];if(v!==''&&v!=null)c[COND[k][0]]=k==='medium'?v:+v});
+  let controls=[];
+  if(s.cell||s.glp1){
+    m.assay={cell_model:eForm.em_cell||'STC-1'};
+    if(s.glp1)m.assay.glp1_form=eForm.em_form||'active';
+    if(eForm.em_viab!==''&&eForm.em_viab!=null)m.assay.viability_pct=+eForm.em_viab;
+  }
+  if(s.glp1){
+    c.concentration=+eForm.em_conc;c.concentration_unit=eForm.em_cunit||'mg/mL';
+    const unit=m.unit;
+    controls=[...(eForm.em_veh||'').split(',').map(x=>x.trim()).filter(Boolean).map(x=>({role:'vehicle',name:'vehicle',value:+x,unit})),...(eForm.em_pos!==''&&eForm.em_pos!=null?[{role:'positive',name:'positive',value:+eForm.em_pos,unit}]:[])];
+  }
+  if(Object.keys(c).length)m.conditions=c;
+  const body={measurements:[m],controls,is_test_data:eForm.em_test==='TEST DATA',kind:s.glp1?'glp1_assay':'other'};
+  if(eForm.em_exp)body.id=eForm.em_exp;
+  ePost('candidates/'+encodeURIComponent(dfForm.df_id)+'/assay-data',body,d=>{eForm.em_value='';eForm.em_replaces='';return 'Saved.'});
+}
+function eReplace(id){
+  const x=(eOut.records?eOut.records.measurements:[]).find(r=>r.m.measurement_id===id);if(!x)return;
+  const m=x.m,c=m.conditions||{},a=m.assay||{};
+  dfForm.df_lot=m.lot_id;
+  Object.assign(eForm,{em_type:m.type,em_unit:m.unit,em_step:m.process_step||'',em_analyte:m.analyte||'',em_basis:m.basis||'',em_state:c.digestion_state||'',em_ph:c.ph??'',em_temp:c.temperature_c??'',em_time:c.time_h??'',em_rh:c.relative_humidity_pct??'',em_medium:c.medium||'',em_pform:m.product_form||'',em_conc:c.concentration??'',em_cunit:c.concentration_unit||'mg/mL',em_cell:a.cell_model||'STC-1',em_form:a.glp1_form||'active',em_viab:a.viability_pct??'',em_replaces:m.measurement_id,em_exp:'',em_value:'',em_method:m.method||'',em_qc:'pending',em_test:x.exp.is_test_data?'TEST DATA':'real'});
+  eMsg='Correcting '+id+': enter the new value and save. The old row stays in the history.';eRender();
+}
+function ePeptideList(){
+  eRead();
+  try{eCheckLot()}catch(e){eMsg=e.message;eRender();return}
+  const entries=(eForm.pl_text||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(',').map(x=>x.trim());const o={sequence:p[0].toUpperCase(),raw_intensity:+p[1],relative_abundance_percent:+p[2],charge:+p[3]};if(p[4])o.mz=+p[4];return o});
+  if(!entries.length||entries.some(e=>[e.raw_intensity,e.relative_abundance_percent,e.charge].some(isNaN))){eMsg='One peptide per line: sequence, raw intensity, relative abundance %, charge.';eRender();return}
+  ePost('candidates/'+encodeURIComponent(dfForm.df_id)+'/peptide-lists',{candidate_id:dfForm.df_id,lot_id:dfForm.df_lot,method:eForm.pl_method||'unspecified',entries,digestion_state:eForm.pl_state||'none',is_test_data:eForm.pl_test==='true'},d=>'Saved.');
+}
+async function eLoad(){
+  eRead();
+  if(!dfForm.df_id)return;
+  const q='candidate_id='+encodeURIComponent(dfForm.df_id);
+  try{
+    const [e,l,s,d]=await Promise.all([api(eUrl('assay-data?peptide_id='+encodeURIComponent(dfForm.df_id))),api(eUrl('peptide-lists?'+q)),api(eUrl('assay-data-summary?'+q)),api(eUrl('derived-values?'+q))]);
+    eOut.records={measurements:e.entries.flatMap(x=>x.experiment.measurements.map(m=>({m,exp:x.experiment}))),lists:l.peptide_lists};
+    eOut.summary=s.batches;eOut.derived=d.derived;
+  }catch(err){eMsg='Not read: '+err.message}
+  render();
+}
+function eView(){
+  const cond=c=>Object.entries(c||{}).filter(([k,v])=>v!=null&&v!==''&&!(k==='other'&&!Object.keys(v).length)).map(([k,v])=>k+' '+v).join(', ')||'—';
+  const conf=c=>tag(c,c==='HIGH'?'g':c==='MEDIUM'?'w':'r');
+  let h='';
+  if(eOut.records){
+    const rs=eOut.records,replaced=new Set(rs.measurements.map(r=>r.m.replaces).filter(Boolean));  // a corrected row is simply gone from the list
+    h+=`<section><h2>Saved records · ${esc(dfForm.df_id)}</h2>${table(['Measurement id','Lot','Type','Value','Step','Analyte','Basis','Conditions','QC','Data','Experiment',''],rs.measurements.filter(({m})=>!replaced.has(m.measurement_id)).map(({m,exp})=>[m.measurement_id,m.lot_id,m.type,fnum(m.value)+' '+m.unit,m.process_step||'—',m.analyte||'—',m.basis||'—',cond(m.conditions),m.qc_status,exp.is_test_data?{html:tag('TEST DATA','w').html}:'real',exp.id,{html:'<button class="b s" onclick="eReplace(\''+esc(m.measurement_id)+'\')">Correct</button>'}]))}
+    ${table(['Peptide list id','Lot','Digestion','Method','Peptides','QC','Data'],rs.lists.map(l=>[l.id,l.lot_id,l.digestion_state,l.method,l.entries.length,l.qc_status,l.is_test_data?{html:tag('TEST DATA','w').html}:'real']))}</section>`;
+  }
+  if(eOut.summary)h+=`<section><h2>Batch summary · lots to batch</h2><p class="muted">Replicates are averaged per lot, then the lot means give M, the SD between lots and the CV. Failed and replaced rows are left out; real and test data are separate rows. HIGH needs 3 or more lots with CV at most 0.25.</p>${table(['Type','Analyte','Step','Basis','Conditions','Data','Lots','n','M','SD between','CV','Pending','Failed left out','Confidence','Status'],eOut.summary.map(b=>[b.type,b.analyte||'—',b.process_step||'—',b.basis||'—',cond(b.conditions),b.test_data?{html:tag('TEST DATA','w').html}:'real',b.lot_count,b.total_n,fnum(b.mean)+' '+b.unit,fnum(b.sd_between),fnum(b.cv),b.pending_count,b.excluded_failed_count,{html:conf(b.confidence).html+(b.note?' <span class="muted">'+esc(b.note)+'</span>':'')},b.status.replace(/_/g,' ')]))}</section>`;
+  if(eOut.derived)h+=`<section><h2>Derived values</h2><p class="muted">Worked out per lot from the measurements, then across lots. A lot without all its inputs has no value (never a default).</p>${table(['Value','Variant','Data','Label','Per lot','M','SD between','CV','Confidence','Method / notes'],eOut.derived.map(d=>[d.name.replace(/_/g,' ')+' ('+d.unit+')',d.variant||'—',d.test_data?{html:tag('TEST DATA','w').html}:'real',d.label,Object.entries(d.per_lot).map(([l,v])=>l+': '+fnum(v)).join(' · ')||(d.minimum!=null?'min '+fnum(d.minimum):'—'),fnum(d.mean),fnum(d.sd_between),fnum(d.cv),{html:conf(d.confidence).html},{html:esc(d.method)+(d.notes.length?'<br><span class="muted">'+d.notes.map(esc).join('<br>')+'</span>':'')}]))}</section>`;
+  return h;
+}
+function exportJson(){
+  const r=run();if(!r)return;
+  const out={run:r,scenarios:inRun(state.scenarios),targets:inRun(state.targets),parameters:inRun(state.parameters),evidence:inRun(state.evidence),checks:ck()};
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));
+  a.download='wellmatix-hydrolysate-'+r.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+render();
+state.runs.forEach(r=>r.job&&poll(r.id));
+</script>
+</html>

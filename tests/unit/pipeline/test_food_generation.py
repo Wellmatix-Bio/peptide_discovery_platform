@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from food.c_discovery import settings  # noqa: E402
-from food.b_digestion import DEFAULT_SETTINGS, run  # noqa: E402
+from food.b_digestion.purified_peptide import DEFAULT_SETTINGS, run  # noqa: E402
 from food.c_discovery.evidence import load_evidence  # noqa: E402
 from food.c_discovery.generation import edits as E  # noqa: E402
 from food.c_discovery.generation import filters as Fl  # noqa: E402

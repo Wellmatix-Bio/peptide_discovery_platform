@@ -1,4 +1,4 @@
-"""s07_food_ranking_decision against Phase 1: the 400 pooled peptides are rebuilt from `screening_scored.csv` and must rank, derive and explain exactly as Phase 1 did."""
+"""food_ranking_decision against Phase 1: the 400 pooled peptides are rebuilt from `screening_scored.csv` and must rank, derive and explain exactly as Phase 1 did."""
 
 from __future__ import annotations
 

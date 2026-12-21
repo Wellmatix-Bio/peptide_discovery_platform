@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from collections import Counter
 
-from food.b_digestion.engine import digest_substrate
-from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide.engine import digest_substrate
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 from food.a_proteins.fasta import Substrate
 from . import settings as G
 

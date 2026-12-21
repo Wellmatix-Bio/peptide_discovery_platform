@@ -7,8 +7,8 @@ Needs no pipeline code, so the API can use it.
 
 from __future__ import annotations
 
-from food.b_digestion import masses
-from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide import masses
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 from food.shared.candidate import any_allergen_source, origin_product_type, peptide_product_type
 from food.shared.run_store import read_digestion_settings, read_proteins
 

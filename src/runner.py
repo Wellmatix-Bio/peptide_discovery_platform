@@ -85,6 +85,8 @@ class PipelineRunner:
 
     #: Which RunContext field each setup stage's payload fills; a pipeline with its own setup stages overrides this.
     setup_target_fields = SETUP_STAGE_TARGET_FIELD
+    #: A local (DEV_MODE) run writes no progress unless its pipeline asks for it; Vertex runs always do.
+    progress_in_dev_mode = False
 
     def __init__(
         self,
@@ -99,7 +101,7 @@ class PipelineRunner:
         self._progress_path = status_path
 
     # ------------------------------------------------------------------
-    def _update_progress(self, stage: str, progress: float) -> None:
+    def _update_progress(self, stage: str, progress: float, step: int | None = None, steps: int | None = None) -> None:
         if self._progress_path:
             storage.write_text(
                 self._progress_path,
@@ -109,6 +111,8 @@ class PipelineRunner:
                         "status": "running",
                         "progress": progress,
                         "stage": stage,
+                        "step": step,
+                        "steps": steps,
                     }
                 ),
             )
@@ -118,8 +122,8 @@ class PipelineRunner:
         num_stages = len(self.setup_stages) + len(self.candidate_stages)
         for idx, stage in enumerate(self.setup_stages):
             self._check_cancelled()
-            if not DEV_MODE:
-                self._update_progress(stage.name, idx / num_stages)
+            if not DEV_MODE or self.progress_in_dev_mode:
+                self._update_progress(stage.name, idx / num_stages, idx + 1, num_stages)
             result = stage.execute(self.config.for_stage(stage.name), self.ctx)
             target_field = self.setup_target_fields.get(stage.name)
             if target_field is not None:
@@ -133,9 +137,9 @@ class PipelineRunner:
 
         for idx, stage in enumerate(self.candidate_stages):
             self._check_cancelled()
-            if not DEV_MODE:
+            if not DEV_MODE or self.progress_in_dev_mode:
                 self._update_progress(
-                    stage.name, (len(self.setup_stages) + idx) / num_stages
+                    stage.name, (len(self.setup_stages) + idx) / num_stages, len(self.setup_stages) + idx + 1, num_stages
                 )
             stage_result = stage.execute(
                 candidates, self.config.for_stage(stage.name), self.ctx
@@ -163,10 +167,15 @@ class PipelineRunner:
             )
             logger.info("run.stats_written", extra={"path": str(stats_path)})
 
-        final_path = write_final_candidates(run_dir, candidates)
-        logger.info("run.candidates_written", extra={"path": str(final_path)})
+        final_path = self._write_final_candidates(run_dir, candidates)
+        if final_path is not None:
+            logger.info("run.candidates_written", extra={"path": str(final_path)})
 
         return candidates
+
+    def _write_final_candidates(self, run_dir: str, candidates: list[Candidate]):
+        """Save the run's final candidates; a pipeline that keeps them in its own files returns None instead."""
+        return write_final_candidates(run_dir, candidates)
 
     def cancel(self) -> None:
         """Request a stop. Takes effect between stages, not mid-stage."""

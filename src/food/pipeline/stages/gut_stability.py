@@ -1,4 +1,4 @@
-"""s06_food_gut_stability: where do pepsin, trypsin and chymotrypsin cut the peptide? The Expasy PeptideCutter rules, no model.
+"""food_gut_stability: where do pepsin, trypsin and chymotrypsin cut the peptide? The Expasy PeptideCutter rules, no model.
 
 One rule per protease (`settings.GUT_ENZYMES`, rules in `digestion/rules.py`). Pepsin and trypsin are the rules the digestion stage uses; chymotrypsin is the low-specificity rule, which
 finds 97% of observed cuts where the high-specificity rule finds 62% (docs/validation/food/protease_validation.md). A site is a hypothesis: it says nothing about
@@ -16,7 +16,7 @@ from schemas.run_config import StageConfig
 
 
 class FoodGutStability(CandidateStage):
-    name = "s06_food_gut_stability"
+    name = "food_gut_stability"
     snapshot = False  # recomputed from the sequence by the cleavage rules, no model
     requires = {"screening"}
     produces = {"cleavage"}

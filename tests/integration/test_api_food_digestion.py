@@ -10,10 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api_e2e import api
-from food.b_digestion.engine import run as engine_run
-from food.b_digestion.rules import BUILTIN_ENZYMES
-from food.b_digestion.settings import DEFAULT_SETTINGS
-from food.b_digestion.validation import RULE_VALIDATION
+from food.b_digestion.purified_peptide.engine import run as engine_run
+from food.b_digestion.purified_peptide.rules import BUILTIN_ENZYMES
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide.validation import RULE_VALIDATION
 from food.a_proteins.library import library
 
 L = library()
@@ -64,6 +64,16 @@ def test_library_proteins_digest_to_exactly_what_the_pipeline_engine_gives():
     assert set(got) == {p["peptide_id"] for p in peptides[:2000]}
     sample = peptides[0]
     assert (got[sample["peptide_id"]]["mono_mass"], got[sample["peptide_id"]]["avg_mass"]) == (sample["mono_mass"], sample["avg_mass"])
+
+
+def test_the_workspace_defaults_to_purified_peptide_is_echoed_and_does_not_change_the_digestion():
+    default = digest(library_proteins=IDS, limit=50).json()
+    assert default["workspace"] == "purified_peptide"
+    for workspace in ("hydrolysate", "purified_peptide"):
+        body = digest(library_proteins=IDS, limit=50, workspace=workspace).json()
+        assert body["workspace"] == workspace
+        assert {k: v for k, v in body.items() if k != "workspace"} == {k: v for k, v in default.items() if k != "workspace"}
+    assert digest(library_proteins=IDS, workspace="cosmetic").status_code == 422
 
 
 def test_every_origin_sequence_sits_at_its_stated_position_in_its_parent():
@@ -135,7 +145,7 @@ def test_a_rule_is_never_taken_from_the_request():
 
 
 def test_a_peptide_id_is_pep_and_twelve_hex_characters():
-    from food.b_digestion.engine import peptide_id
+    from food.b_digestion.purified_peptide.engine import peptide_id
 
     assert re.match(r"PEP-[0-9A-F]{12}$", peptide_id("ACDE"))
 
@@ -164,7 +174,7 @@ def test_chosen_proteases_run_each_alone_and_together_in_digestion_order(chosen,
 
 
 def test_protease_pathways_are_built_from_the_default_stage_definitions_with_no_new_rule_or_ph():
-    from food.b_digestion.settings import PROTEASE_PATHWAYS, protease_pathways
+    from food.b_digestion.purified_peptide.settings import PROTEASE_PATHWAYS, protease_pathways
 
     defaults = {st for p in DEFAULT_SETTINGS.pathways for st in p.stages}
     built = protease_pathways(DEFAULT_SETTINGS, list(PROTEASE_PATHWAYS))

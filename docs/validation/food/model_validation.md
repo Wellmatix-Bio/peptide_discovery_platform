@@ -1,6 +1,6 @@
 # Screening models: validation and applicability report
 
-What was checked: the six models behind `s05_food_screening` (`src/food/c_discovery/screening/adapters.py`), on real weights. For each: does the score point the right way (higher = safer or more developable), is the 0.5 label the model's own boundary, and does the applicability band match the training data? For allergenicity, which of the two score definitions to use. The spec asks to "verify allergenicity and bitterness threshold calibration and score direction".
+What was checked: the six models behind `food_screening` (`src/food/c_discovery/screening/adapters.py`), on real weights. For each: does the score point the right way (higher = safer or more developable), is the 0.5 label the model's own boundary, and does the applicability band match the training data? For allergenicity, which of the two score definitions to use. The spec asks to "verify allergenicity and bitterness threshold calibration and score direction".
 
 Reproduce: `DEV_MODE=true python scripts/food_validation/models.py` (needs the real weights; writes `model_validation.json` here).
 

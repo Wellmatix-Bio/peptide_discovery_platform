@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from food.c_discovery import settings  # noqa: E402
-from food.b_digestion.engine import peptide_id  # noqa: E402
+from food.b_digestion.purified_peptide.engine import peptide_id  # noqa: E402
 from food.pipeline.stages.digestion import FoodDigestion  # noqa: E402
 from food.a_proteins.families import assign_clusters  # noqa: E402
 from food.a_proteins.fasta import read_fasta  # noqa: E402

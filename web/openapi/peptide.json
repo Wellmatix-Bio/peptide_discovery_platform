@@ -663,6 +663,18 @@
             ],
             "title": "Cell Model"
           },
+          "dpp4_inhibitor": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether a DPP-4 inhibitor was in the assay: it keeps active GLP-1 from being cut.",
+            "title": "Dpp4 Inhibitor"
+          },
           "glp1_form": {
             "anyOf": [
               {
@@ -743,6 +755,307 @@
           "experiment"
         ],
         "title": "AssayDataEntry",
+        "type": "object"
+      },
+      "BatchMetric": {
+        "additionalProperties": false,
+        "description": "One quantity across the independent batches (lots) of the hydrolysate.",
+        "properties": {
+          "cv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SD / mean.",
+            "title": "Cv"
+          },
+          "cv_within_limit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cv Within Limit"
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean"
+          },
+          "n_batches": {
+            "title": "N Batches",
+            "type": "integer"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd"
+          },
+          "status": {
+            "enum": [
+              "not_reproducible_repeat_batches_needed",
+              "preliminary",
+              "reproducible",
+              "not_reproducible_cv_above_limit"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "By lot id; lots without the figure are left out.",
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values",
+          "n_batches",
+          "mean",
+          "sd",
+          "cv",
+          "cv_within_limit",
+          "status"
+        ],
+        "title": "BatchMetric",
+        "type": "object"
+      },
+      "BatchSummary": {
+        "description": "One group of measurements of a hydrolysate across its lots: the lots' means (replicates to lot), then their mean M, the SD between lots and the CV. Real and test data are never in one row.",
+        "properties": {
+          "analyte": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyte"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions"
+          },
+          "confidence": {
+            "enum": [
+              "UNKNOWN",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "cv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sd_between / M.",
+            "title": "Cv"
+          },
+          "excluded_failed_count": {
+            "title": "Excluded Failed Count",
+            "type": "integer"
+          },
+          "lot_count": {
+            "title": "Lot Count",
+            "type": "integer"
+          },
+          "mean": {
+            "description": "M: the mean of the lot means.",
+            "title": "Mean",
+            "type": "number"
+          },
+          "measurement_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Measurement Ids",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "per_lot": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LotFigure"
+            },
+            "title": "Per Lot",
+            "type": "object"
+          },
+          "process_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Step"
+          },
+          "product_form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tablet_capsule",
+                  "powder_sachet",
+                  "ready_to_drink"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Form"
+          },
+          "sd_between": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SD of the lot means; None for one lot.",
+            "title": "Sd Between"
+          },
+          "status": {
+            "enum": [
+              "measured",
+              "pending_qc",
+              "flagged"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_data": {
+            "title": "Test Data",
+            "type": "boolean"
+          },
+          "total_n": {
+            "title": "Total N",
+            "type": "integer"
+          },
+          "type": {
+            "$ref": "#/components/schemas/MeasurementType"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "type",
+          "unit",
+          "conditions",
+          "basis",
+          "analyte",
+          "process_step",
+          "product_form",
+          "test_data",
+          "lot_count",
+          "total_n",
+          "mean",
+          "sd_between",
+          "cv",
+          "per_lot",
+          "pending_count",
+          "excluded_failed_count",
+          "measurement_ids",
+          "confidence",
+          "status"
+        ],
+        "title": "BatchSummary",
+        "type": "object"
+      },
+      "BatchVariability": {
+        "additionalProperties": false,
+        "properties": {
+          "cv_limit": {
+            "title": "Cv Limit",
+            "type": "number"
+          },
+          "degree_of_hydrolysis_percent": {
+            "$ref": "#/components/schemas/BatchMetric"
+          },
+          "min_batches": {
+            "title": "Min Batches",
+            "type": "integer"
+          },
+          "overall_yield_g_per_g": {
+            "$ref": "#/components/schemas/BatchMetric"
+          },
+          "potency": {
+            "$ref": "#/components/schemas/BatchMetric",
+            "description": "The potency specification's value."
+          }
+        },
+        "required": [
+          "cv_limit",
+          "min_batches",
+          "overall_yield_g_per_g",
+          "degree_of_hydrolysis_percent",
+          "potency"
+        ],
+        "title": "BatchVariability",
         "type": "object"
       },
       "BriefFields": {
@@ -1227,6 +1540,40 @@
         "title": "ComponentStats",
         "type": "object"
       },
+      "Composition": {
+        "additionalProperties": false,
+        "properties": {
+          "added_salt": {
+            "$ref": "#/components/schemas/EstimableInput",
+            "description": "Of the dry solids."
+          },
+          "ash": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Of the dry solids."
+          },
+          "moisture": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Of the ingredient as it is."
+          },
+          "protein_content": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Of the dry solids."
+          },
+          "residual_enzyme": {
+            "$ref": "#/components/schemas/EstimableInput",
+            "description": "Of the dry solids; the enzyme is itself a protein."
+          }
+        },
+        "required": [
+          "protein_content",
+          "moisture",
+          "ash",
+          "added_salt",
+          "residual_enzyme"
+        ],
+        "title": "Composition",
+        "type": "object"
+      },
       "Conditions": {
         "additionalProperties": false,
         "description": "Test setup. Same candidate, lot, type and conditions means replicates.",
@@ -1307,6 +1654,19 @@
             ],
             "title": "Ph"
           },
+          "relative_humidity_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relative Humidity Pct"
+          },
           "temperature_c": {
             "anyOf": [
               {
@@ -1349,7 +1709,9 @@
             "enum": [
               "vehicle",
               "positive",
-              "negative"
+              "negative",
+              "enzyme_blank",
+              "undigested_protein"
             ],
             "title": "Role",
             "type": "string"
@@ -2131,6 +2493,261 @@
         "title": "CreateJobResponse",
         "type": "object"
       },
+      "DegreeOfHydrolysis": {
+        "additionalProperties": false,
+        "properties": {
+          "error_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measured minus predicted, in percentage points.",
+            "title": "Error Points"
+          },
+          "gap_threshold": {
+            "title": "Gap Threshold",
+            "type": "number"
+          },
+          "gap_threshold_status": {
+            "default": "default, review",
+            "title": "Gap Threshold Status",
+            "type": "string"
+          },
+          "measured_percent": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "OPA or pH-stat, % of the peptide bonds cut."
+          },
+          "predicted_basis": {
+            "anyOf": [
+              {
+                "const": "PREDICTED",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Basis"
+          },
+          "predicted_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The simulation's DH of this hydrolysate, shown beside the measurement and never combined with it.",
+            "title": "Predicted Percent"
+          },
+          "prediction_flag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"prediction differs from measurement\" when the relative error is above the gap threshold. It concerns the prediction method only and never changes the measured value, a rank or an evidence class.",
+            "title": "Prediction Flag"
+          },
+          "relative_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "|measured - predicted| / measured; none for a measured 0.",
+            "title": "Relative Error"
+          }
+        },
+        "required": [
+          "measured_percent",
+          "predicted_percent",
+          "predicted_basis",
+          "gap_threshold"
+        ],
+        "title": "DegreeOfHydrolysis",
+        "type": "object"
+      },
+      "DerivedValue": {
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "confidence": {
+            "enum": [
+              "UNKNOWN",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "cv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cv"
+          },
+          "fits": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EcFit"
+            },
+            "description": "effective_concentration, by lot.",
+            "title": "Fits",
+            "type": "object"
+          },
+          "label": {
+            "description": "The weakest label of its inputs.",
+            "enum": [
+              "MEASURED",
+              "OBSERVED"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "lot_count": {
+            "title": "Lot Count",
+            "type": "integer"
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "M: the mean of the lot values (fingerprint_similarity: the mean of the pairs).",
+            "title": "Mean"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fingerprint_similarity: the lowest pair.",
+            "title": "Minimum"
+          },
+          "name": {
+            "enum": [
+              "yield_chain",
+              "mass_balance_closure",
+              "marker_retention",
+              "effective_concentration",
+              "fingerprint_similarity"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "per_lot": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Per Lot",
+            "type": "object"
+          },
+          "sd_between": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd Between"
+          },
+          "source_ids": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "By lot: the measurements the value came from.",
+            "title": "Source Ids",
+            "type": "object"
+          },
+          "test_data": {
+            "title": "Test Data",
+            "type": "boolean"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "marker_retention: the marker. effective_concentration: EC50 or minimum_effective_concentration (never averaged together). fingerprint_similarity: the digestion state.",
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "name",
+          "variant",
+          "unit",
+          "test_data",
+          "label",
+          "method",
+          "per_lot",
+          "lot_count",
+          "mean",
+          "sd_between",
+          "cv",
+          "confidence"
+        ],
+        "title": "DerivedValue",
+        "type": "object"
+      },
       "DigestionCleavageMap": {
         "properties": {
           "length": {
@@ -2519,6 +3136,16 @@
             ],
             "description": "With job_id: digest only these proteins of the run (ids from GET /api/v1/jobs/food/{job_id}/proteins); all of them when omitted.",
             "title": "Protein Ids"
+          },
+          "workspace": {
+            "default": "purified_peptide",
+            "description": "The dashboard making the request; echoed in the response. The digestion is the same for both values.",
+            "enum": [
+              "hydrolysate",
+              "purified_peptide"
+            ],
+            "title": "Workspace",
+            "type": "string"
           }
         },
         "title": "DigestionRequest",
@@ -2597,9 +3224,18 @@
             "description": "True when more peptides exist than this page returns.",
             "title": "Truncated",
             "type": "boolean"
+          },
+          "workspace": {
+            "enum": [
+              "hydrolysate",
+              "purified_peptide"
+            ],
+            "title": "Workspace",
+            "type": "string"
           }
         },
         "required": [
+          "workspace",
           "settings",
           "settings_warnings",
           "rule_validation",
@@ -2733,6 +3369,236 @@
         "title": "E2ERequest",
         "type": "object"
       },
+      "EcFit": {
+        "description": "How one lot's effective concentration was found.",
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minimum effective concentration only.",
+            "title": "Alpha"
+          },
+          "derivation": {
+            "enum": [
+              "EC50",
+              "minimum_effective_concentration"
+            ],
+            "title": "Derivation",
+            "type": "string"
+          },
+          "ec50_in_tested_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ec50 In Tested Range"
+          },
+          "n_concentrations": {
+            "title": "N Concentrations",
+            "type": "integer"
+          },
+          "r_squared": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EC50 only: fit quality.",
+            "title": "R Squared"
+          }
+        },
+        "required": [
+          "derivation",
+          "n_concentrations"
+        ],
+        "title": "EcFit",
+        "type": "object"
+      },
+      "EffectiveConcentration": {
+        "additionalProperties": false,
+        "properties": {
+          "derivation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "EC50",
+                  "minimum_effective_concentration"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it was found: a 4-parameter logistic EC50 needs 5 or more concentrations, else the minimum effective concentration.",
+            "title": "Derivation"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EcFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measured": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "mg of hydrolysate per mL in the GLP-1 assay, worked out by Module E from the lot's GLP-1 series (n: the readings behind it)."
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "source_ids": {
+            "description": "The GLP-1 measurements it came from.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "why_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there is no value, when there is a series but no value.",
+            "title": "Why Not"
+          }
+        },
+        "required": [
+          "measured",
+          "derivation"
+        ],
+        "title": "EffectiveConcentration",
+        "type": "object"
+      },
+      "EnzymeCost": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "derivation": {
+            "description": "How the enzyme mass was worked out: the enzyme-to-substrate ratio of the condition times the substrate protein mass.",
+            "title": "Derivation",
+            "type": "string"
+          },
+          "enzyme": {
+            "title": "Enzyme",
+            "type": "string"
+          },
+          "mass_g": {
+            "$ref": "#/components/schemas/Figure"
+          }
+        },
+        "required": [
+          "enzyme",
+          "derivation",
+          "mass_g",
+          "cost"
+        ],
+        "title": "EnzymeCost",
+        "type": "object"
+      },
+      "EstimableInput": {
+        "additionalProperties": false,
+        "description": "A composition figure: measured, or an estimate the request gave until it is measured.",
+        "properties": {
+          "basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "MEASURED",
+                  "ASSUMED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MEASURED when n is at least 1, ASSUMED for the request's estimate (n is 0), else None.",
+            "title": "Basis"
+          },
+          "conditions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Conditions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The test conditions of the group that was averaged."
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when no measurement qualifies.",
+            "title": "Mean"
+          },
+          "n": {
+            "description": "Measurements averaged.",
+            "minimum": 0.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sample SD; None for fewer than two measurements.",
+            "title": "Sd"
+          }
+        },
+        "required": [
+          "mean",
+          "sd",
+          "n",
+          "conditions",
+          "basis"
+        ],
+        "title": "EstimableInput",
+        "type": "object"
+      },
       "Experiment": {
         "additionalProperties": false,
         "description": "One run. Protocol, controls and similar are entered once here.",
@@ -2762,6 +3628,8 @@
               "solubility_test",
               "stability_test",
               "digestion_run",
+              "hydrolysis_run",
+              "proximate",
               "other"
             ],
             "title": "Kind",
@@ -2823,7 +3691,9 @@
               {
                 "enum": [
                   "THEORETICAL",
-                  "MEASURED"
+                  "MEASURED",
+                  "ASSUMED",
+                  "PREDICTED"
                 ],
                 "type": "string"
               },
@@ -2850,6 +3720,61 @@
           "basis"
         ],
         "title": "Figure",
+        "type": "object"
+      },
+      "FingerprintSummary": {
+        "additionalProperties": false,
+        "description": "The lots' peptide lists as made (digestion_state none or before), compared by cosine similarity.",
+        "properties": {
+          "basis": {
+            "const": "OBSERVED",
+            "default": "OBSERVED",
+            "title": "Basis",
+            "type": "string"
+          },
+          "lots": {
+            "items": {
+              "$ref": "#/components/schemas/LotFingerprint"
+            },
+            "title": "Lots",
+            "type": "array"
+          },
+          "mean_cosine": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Cosine"
+          },
+          "min_cosine": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest pair; needs 2 or more lots.",
+            "title": "Min Cosine"
+          },
+          "similarity": {
+            "items": {
+              "$ref": "#/components/schemas/PairSimilarity"
+            },
+            "title": "Similarity",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lots",
+          "similarity"
+        ],
+        "title": "FingerprintSummary",
         "type": "object"
       },
       "FoodAssayDataResponse": {
@@ -2943,6 +3868,14 @@
       },
       "FoodAssaySummaryResponse": {
         "properties": {
+          "batches": {
+            "description": "Without a lot (hydrolysate runs): the same groups across all lots of the hydrolysate: the lot means, their mean M, the SD between lots, the CV and the confidence.",
+            "items": {
+              "$ref": "#/components/schemas/BatchSummary"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
           "candidate_id": {
             "title": "Candidate Id",
             "type": "string"
@@ -2956,11 +3889,18 @@
             "type": "string"
           },
           "lot_id": {
-            "title": "Lot Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Id"
           },
           "rows": {
-            "description": "One row per type, unit, set of conditions and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).",
+            "description": "With a lot: one row per type, unit, set of conditions, basis, analyte, process step, product form and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).",
             "items": {
               "$ref": "#/components/schemas/MeasurementSummary"
             },
@@ -2991,6 +3931,23 @@
             ],
             "description": "Upload mode: whether the food source is a known allergen source, for proteins the library does not match; null when not established.",
             "title": "Allergen Source"
+          },
+          "conditions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HydrolysisCondition"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hydrolysate workspace: the hydrolysis conditions every protein is hydrolysed under (see HydrolysisCondition); each protein under each condition is one candidate. Required with workspace `hydrolysate`, refused with `purified_peptide`.",
+            "title": "Conditions"
           },
           "fasta": {
             "anyOf": [
@@ -3055,6 +4012,16 @@
             "minLength": 1,
             "title": "Request Id",
             "type": "string"
+          },
+          "workspace": {
+            "default": "purified_peptide",
+            "description": "The dashboard making the request. It decides the pipeline: `purified_peptide` digests the proteins into peptides, `hydrolysate` hydrolyses them under `conditions`. A request_id reused with another workspace is refused (409).",
+            "enum": [
+              "hydrolysate",
+              "purified_peptide"
+            ],
+            "title": "Workspace",
+            "type": "string"
           }
         },
         "required": [
@@ -3069,6 +4036,14 @@
             "description": "Proteins that enter the run.",
             "title": "Accepted",
             "type": "integer"
+          },
+          "condition_ids": {
+            "description": "Hydrolysate workspace: the id of each condition of the request, in order; a result names its condition by this id. Empty for purified peptides.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Condition Ids",
+            "type": "array"
           },
           "input_mode": {
             "default": "upload",
@@ -3098,6 +4073,15 @@
           "result_path": {
             "title": "Result Path",
             "type": "string"
+          },
+          "workspace": {
+            "default": "purified_peptide",
+            "enum": [
+              "hydrolysate",
+              "purified_peptide"
+            ],
+            "title": "Workspace",
+            "type": "string"
           }
         },
         "required": [
@@ -3107,6 +4091,32 @@
           "accepted"
         ],
         "title": "FoodCreateResponse",
+        "type": "object"
+      },
+      "FoodDerivedResponse": {
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "derived": {
+            "items": {
+              "$ref": "#/components/schemas/DerivedValue"
+            },
+            "title": "Derived",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "candidate_id",
+          "derived"
+        ],
+        "title": "FoodDerivedResponse",
         "type": "object"
       },
       "FoodDossier": {
@@ -3368,6 +4378,39 @@
           "status"
         ],
         "title": "FoodJobResultsResponse",
+        "type": "object"
+      },
+      "FoodPeptideListSaved": {
+        "properties": {
+          "peptide_list": {
+            "$ref": "#/components/schemas/PeptideList"
+          }
+        },
+        "required": [
+          "peptide_list"
+        ],
+        "title": "FoodPeptideListSaved",
+        "type": "object"
+      },
+      "FoodPeptideListsResponse": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "peptide_lists": {
+            "description": "In the order saved.",
+            "items": {
+              "$ref": "#/components/schemas/PeptideList"
+            },
+            "title": "Peptide Lists",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "FoodPeptideListsResponse",
         "type": "object"
       },
       "FoodProteinEdit": {
@@ -4177,6 +5220,1017 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HydrolysateCompositionResponse": {
+        "properties": {
+          "cleavage_probability_mean": {
+            "description": "Mean of the simulated cleavage probability over every peptide bond.",
+            "title": "Cleavage Probability Mean",
+            "type": "number"
+          },
+          "degree_of_hydrolysis": {
+            "title": "Degree Of Hydrolysis",
+            "type": "number"
+          },
+          "fragments": {
+            "description": "The `limit` fragments with the most mass.",
+            "items": {
+              "$ref": "#/components/schemas/HydrolysateFragment"
+            },
+            "title": "Fragments",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "n_bonds": {
+            "title": "N Bonds",
+            "type": "integer"
+          },
+          "n_fragments": {
+            "title": "N Fragments",
+            "type": "integer"
+          },
+          "stage_dh": {
+            "description": "Degree of hydrolysis after each stage (fraction); the last is the final DH.",
+            "items": {
+              "type": "number"
+            },
+            "title": "Stage Dh",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "stage_dh",
+          "degree_of_hydrolysis",
+          "n_fragments",
+          "n_bonds",
+          "cleavage_probability_mean",
+          "fragments"
+        ],
+        "title": "HydrolysateCompositionResponse",
+        "type": "object"
+      },
+      "HydrolysateCost": {
+        "additionalProperties": false,
+        "properties": {
+          "enzyme": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "enzyme_mass_g": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "enzymes": {
+            "items": {
+              "$ref": "#/components/schemas/EnzymeCost"
+            },
+            "title": "Enzymes",
+            "type": "array"
+          },
+          "per_effective_dose": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "Cost per g of dry ingredient x serving mass."
+          },
+          "per_g_dry_ingredient": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "protein": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Figure"
+          }
+        },
+        "required": [
+          "scope",
+          "protein",
+          "enzymes",
+          "enzyme_mass_g",
+          "enzyme",
+          "total",
+          "per_g_dry_ingredient",
+          "per_effective_dose"
+        ],
+        "title": "HydrolysateCost",
+        "type": "object"
+      },
+      "HydrolysateFormulationRequest": {
+        "additionalProperties": false,
+        "description": "Input of Module F for a hydrolysate lot.",
+        "properties": {
+          "added_salt_estimate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASSUMED, as in Module D.",
+            "title": "Added Salt Estimate"
+          },
+          "candidate_id": {
+            "description": "The hydrolysate: `<protein id>@<condition id>`, the id Module D takes.",
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "dissolving_volume_ml": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Volume the serving is dissolved in, mL (Module D's).",
+            "title": "Dissolving Volume Ml"
+          },
+          "fill_mass_mg": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASSUMED mass of one capsule fill or one tablet, mg, until the real capsule size or tablet design is known.",
+            "title": "Fill Mass Mg"
+          },
+          "lot_id": {
+            "description": "The lot (batch) whose measurements fill the matrix; the lot Module D takes.",
+            "minLength": 1,
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "marker_peptide": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As in Module D: required with `marker_peptide`, refused with `glp1_activity`.",
+            "title": "Marker Peptide"
+          },
+          "max_units_per_serving": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASSUMED most capsules or tablets a serving can practically take. Above it the units-per-serving row is flagged.",
+            "title": "Max Units Per Serving"
+          },
+          "potency_spec": {
+            "description": "What standardizes the ingredient, as in Module D.",
+            "enum": [
+              "marker_peptide",
+              "glp1_activity"
+            ],
+            "title": "Potency Spec",
+            "type": "string"
+          },
+          "residual_enzyme_estimate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASSUMED, as in Module D.",
+            "title": "Residual Enzyme Estimate"
+          },
+          "serving_mass_g": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Serving mass of the ingredient, g (Module D's).",
+            "title": "Serving Mass G"
+          },
+          "test_data": {
+            "default": false,
+            "description": "The data set read: false, the real measurements; true, only the TEST DATA ones. The two are never mixed; a TEST DATA matrix is badged as such.",
+            "title": "Test Data",
+            "type": "boolean"
+          },
+          "tests_needed": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional text for the 'test needed' of rows that have no measurement type and are not derived, by item: process, reconstitution, precipitation, swallowability, odor, shelf_life. They stay UNKNOWN.",
+            "title": "Tests Needed"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "lot_id",
+          "potency_spec"
+        ],
+        "title": "HydrolysateFormulationRequest",
+        "type": "object"
+      },
+      "HydrolysateFormulationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "A line of context under an item, by item: the degree of hydrolysis under bitterness.",
+            "title": "Context",
+            "type": "object"
+          },
+          "forms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Forms",
+            "type": "array"
+          },
+          "lot_id": {
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "protein_id": {
+            "title": "Protein Id",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/HydrolysateMatrixRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "test_data": {
+            "title": "Test Data",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "protein_id",
+          "lot_id",
+          "forms",
+          "test_data",
+          "rows"
+        ],
+        "title": "HydrolysateFormulationResult",
+        "type": "object"
+      },
+      "HydrolysateFragment": {
+        "properties": {
+          "copies": {
+            "description": "Expected copies per parent molecule.",
+            "title": "Copies",
+            "type": "number"
+          },
+          "length": {
+            "title": "Length",
+            "type": "integer"
+          },
+          "mass_fraction": {
+            "description": "Share of the hydrolysate's mass, 0 to 1.",
+            "title": "Mass Fraction",
+            "type": "number"
+          },
+          "molecular_weight": {
+            "title": "Molecular Weight",
+            "type": "number"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "length",
+          "molecular_weight",
+          "copies",
+          "mass_fraction"
+        ],
+        "title": "HydrolysateFragment",
+        "type": "object"
+      },
+      "HydrolysateMatrixRow": {
+        "additionalProperties": false,
+        "description": "A matrix row. `source` adds DERIVED (worked out from other figures or from observations) and ASSUMED (an assumption of the request).",
+        "properties": {
+          "attribute": {
+            "title": "Attribute",
+            "type": "string"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dry",
+                  "as_is"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry solids or as is, for a mass-based value.",
+            "title": "Basis"
+          },
+          "conditions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Conditions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "NONE"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "derived": {
+            "default": false,
+            "description": "True for a value worked out from other figures; `source` is then the weakest label of those.",
+            "title": "Derived",
+            "type": "boolean"
+          },
+          "emphasis": {
+            "anyOf": [
+              {
+                "const": "high",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "High for bitterness.",
+            "title": "Emphasis"
+          },
+          "flag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the row is a problem, for example too many units per serving.",
+            "title": "Flag"
+          },
+          "form": {
+            "enum": [
+              "tablet_capsule",
+              "powder_sachet",
+              "ready_to_drink"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
+          "is_test_data": {
+            "default": false,
+            "description": "True: TEST DATA, not real experimental evidence.",
+            "title": "Is Test Data",
+            "type": "boolean"
+          },
+          "item": {
+            "description": "The measurement type, or one of the items without a type.",
+            "title": "Item",
+            "type": "string"
+          },
+          "measurement_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "n": {
+            "default": 0,
+            "description": "Measurements (replicates) averaged.",
+            "minimum": 0.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "n_lots": {
+            "default": 0,
+            "description": "Lots of the candidate with the same group; the confidence compares their means.",
+            "minimum": 0.0,
+            "title": "N Lots",
+            "type": "integer"
+          },
+          "n_pending": {
+            "default": 0,
+            "description": "Of those, the ones whose QC is still pending.",
+            "minimum": 0.0,
+            "title": "N Pending",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who runs the test: free text, empty until assigned.",
+            "title": "Owner"
+          },
+          "predicted_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the simulation or a model predicts for this row, when it predicts one.",
+            "title": "Predicted Value"
+          },
+          "product_form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tablet_capsule",
+                  "powder_sachet",
+                  "ready_to_drink"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The form the measurements were made for; None: a property of the peptide itself, counted for every form of the item.",
+            "title": "Product Form"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the value is UNKNOWN, when an input of it is missing.",
+            "title": "Reason"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sample SD; None for a single measurement.",
+            "title": "Sd"
+          },
+          "source": {
+            "description": "The weakest label among the inputs of the value (MEASURED, ASSUMED, PREDICTED, UNKNOWN), also for a value worked out from others.",
+            "enum": [
+              "MEASURED",
+              "ASSUMED",
+              "PREDICTED",
+              "UNKNOWN"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_ids": {
+            "description": "The measurement IDs behind the value.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SD / mean; None for a single measurement.",
+            "title": "Spread"
+          },
+          "status": {
+            "enum": [
+              "not_started",
+              "pending_qc",
+              "measured",
+              "flagged",
+              "assumed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_needed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The measurement type still to run, the text the caller gave, or 'repeat the measurement' for a flagged row.",
+            "title": "Test Needed"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean of the group's measurements.",
+            "title": "Value"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The marker peptide of a marker row, or how an effective concentration was derived.",
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "attribute",
+          "item",
+          "measurement_type",
+          "form",
+          "source",
+          "confidence",
+          "status"
+        ],
+        "title": "HydrolysateMatrixRow",
+        "type": "object"
+      },
+      "HydrolysateProductionRequest": {
+        "additionalProperties": false,
+        "description": "One final hydrolysate of a hydrolysate run (`<protein id>@<condition id>`) and the lot whose measurements are used.",
+        "properties": {
+          "added_salt_estimate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASSUMED added salt (pH adjustment), fraction of the dry solids; used when no measurement exists.",
+            "title": "Added Salt Estimate"
+          },
+          "available_mass_mg": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry mass of the substrate protein, mg.",
+            "title": "Available Mass Mg"
+          },
+          "candidate_id": {
+            "description": "The hydrolysate: `<protein id>@<condition id>` from GET .../hydrolysates.",
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "dissolving_volume_ml": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Volume the serving is dissolved in, mL; shows the resulting mg/mL next to the effective concentration.",
+            "title": "Dissolving Volume Ml"
+          },
+          "enzyme_prices_per_g": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Price per g of each enzyme of the condition's pathway (pepsin, trypsin, chymotrypsin), by name; an enzyme without a price makes the enzyme cost unknown.",
+            "title": "Enzyme Prices Per G",
+            "type": "object"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The experiment whose test conditions pick the measurements. None: every experiment of the lot.",
+            "title": "Experiment Id"
+          },
+          "fractionation_applied": {
+            "default": false,
+            "description": "Whether the soluble hydrolysate was size-fractionated. False: the step is not applied and counts as 1. True: its recovery and retentate mass must be measured, and the yield chain stays UNKNOWN until they are; a missing value is never read as a skipped step.",
+            "title": "Fractionation Applied",
+            "type": "boolean"
+          },
+          "lot_id": {
+            "description": "The batch assessed. A batch is one independent production run; replicate measurements of a lot are not batches.",
+            "minLength": 1,
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "marker_peptide": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The marker peptide's sequence, chosen per request; required with `marker_peptide`, refused otherwise. It must have been observed by LC-MS/MS in the lot. It is a consistency marker for QC, not the active constituent.",
+            "title": "Marker Peptide"
+          },
+          "potency_spec": {
+            "description": "What standardizes the ingredient: `marker_peptide` (mg per g of hydrolysate by LC-MS/MS) or `glp1_activity` (from the effective concentration in the GLP-1 assay).",
+            "enum": [
+              "marker_peptide",
+              "glp1_activity"
+            ],
+            "title": "Potency Spec",
+            "type": "string"
+          },
+          "protein_price_per_g": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein Price Per G"
+          },
+          "residual_enzyme_estimate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASSUMED residual enzyme, fraction of the dry solids; used when no measurement exists.",
+            "title": "Residual Enzyme Estimate"
+          },
+          "serving_mass_g": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Serving mass of the ingredient, g.",
+            "title": "Serving Mass G"
+          },
+          "test_data": {
+            "default": false,
+            "description": "The data set read: false, the real measurements; true, only the TEST DATA ones. The two are never mixed, and every figure of a TEST DATA assessment is badged as such.",
+            "title": "Test Data",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "lot_id",
+          "potency_spec"
+        ],
+        "title": "HydrolysateProductionRequest",
+        "type": "object"
+      },
+      "HydrolysateProductionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "batches": {
+            "$ref": "#/components/schemas/BatchVariability"
+          },
+          "composition": {
+            "$ref": "#/components/schemas/Composition"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/HydrolysateCost"
+          },
+          "degree_of_hydrolysis": {
+            "$ref": "#/components/schemas/DegreeOfHydrolysis"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/FingerprintSummary"
+          },
+          "mass_balance": {
+            "$ref": "#/components/schemas/MassBalance"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "potency": {
+            "$ref": "#/components/schemas/Potency"
+          },
+          "request": {
+            "$ref": "#/components/schemas/HydrolysateProductionRequest"
+          },
+          "serving": {
+            "$ref": "#/components/schemas/Serving"
+          },
+          "yield_chain": {
+            "$ref": "#/components/schemas/YieldChain"
+          }
+        },
+        "required": [
+          "request",
+          "degree_of_hydrolysis",
+          "yield_chain",
+          "mass_balance",
+          "composition",
+          "potency",
+          "serving",
+          "cost",
+          "batches",
+          "fingerprint"
+        ],
+        "title": "HydrolysateProductionResult",
+        "type": "object"
+      },
+      "HydrolysateResult": {
+        "properties": {
+          "cheap_filters": {
+            "additionalProperties": true,
+            "description": "Per rule: score, share, dropped; and the Pareto dominators and front among the recipes that passed.",
+            "title": "Cheap Filters",
+            "type": "object"
+          },
+          "condition": {
+            "additionalProperties": true,
+            "description": "The hydrolysis condition the protein was run under.",
+            "title": "Condition",
+            "type": "object"
+          },
+          "condition_id": {
+            "title": "Condition Id",
+            "type": "string"
+          },
+          "endpoints": {
+            "additionalProperties": true,
+            "description": "The endpoint aggregation: mass percentages with alerts and coverage, and the GLP-1 summary.",
+            "title": "Endpoints",
+            "type": "object"
+          },
+          "id": {
+            "description": "`<protein id>@<condition id>`.",
+            "title": "Id",
+            "type": "string"
+          },
+          "protein": {
+            "additionalProperties": true,
+            "description": "protein_id, accession, name, food_source, allergen_source, length.",
+            "title": "Protein",
+            "type": "object"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "ranking": {
+            "additionalProperties": true,
+            "description": "rank, dominators, front, and the objective values the Pareto ranking compared (higher is better).",
+            "title": "Ranking",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "rank",
+          "protein",
+          "condition_id",
+          "condition",
+          "cheap_filters",
+          "endpoints",
+          "ranking"
+        ],
+        "title": "HydrolysateResult",
+        "type": "object"
+      },
+      "HydrolysateResultsResponse": {
+        "properties": {
+          "hydrolysates": {
+            "description": "The final hydrolysates, best first. Empty until the job has succeeded.",
+            "items": {
+              "$ref": "#/components/schemas/HydrolysateResult"
+            },
+            "title": "Hydrolysates",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "n_final": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Final"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "run_id",
+          "status"
+        ],
+        "title": "HydrolysateResultsResponse",
+        "type": "object"
+      },
+      "HydrolysisCondition": {
+        "additionalProperties": false,
+        "properties": {
+          "enzyme_ratio_pct": {
+            "description": "Enzyme to protein mass ratio (% w/w), given to each enzyme of every stage.",
+            "minimum": 0.0,
+            "title": "Enzyme Ratio Pct",
+            "type": "number"
+          },
+          "pathway": {
+            "enum": [
+              "pepsin_only",
+              "trypsin_only",
+              "chymotrypsin_only",
+              "intestinal",
+              "gastric_to_intestinal"
+            ],
+            "title": "Pathway",
+            "type": "string"
+          },
+          "protein_concentration_g_per_l": {
+            "exclusiveMinimum": 0.0,
+            "title": "Protein Concentration G Per L",
+            "type": "number"
+          },
+          "stages": {
+            "description": "One entry per stage of the pathway, in order.",
+            "items": {
+              "$ref": "#/components/schemas/StageConditions"
+            },
+            "minItems": 1,
+            "title": "Stages",
+            "type": "array"
+          },
+          "termination": {
+            "default": "",
+            "description": "How the reaction is stopped. Recorded with the condition; the simulation does not use it.",
+            "title": "Termination",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pathway",
+          "stages",
+          "enzyme_ratio_pct",
+          "protein_concentration_g_per_l"
+        ],
+        "title": "HydrolysisCondition",
+        "type": "object"
+      },
       "ImmunoCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4459,6 +6513,296 @@
         "title": "ImmunoRejection",
         "type": "object"
       },
+      "InverseDesignBounds": {
+        "properties": {
+          "enzyme_ratio_pct": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Enzyme Ratio Pct",
+            "type": "array"
+          },
+          "ph": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Ph",
+            "type": "array"
+          },
+          "temperature_c": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Temperature C",
+            "type": "array"
+          },
+          "time_min": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Time Min",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ph",
+          "temperature_c",
+          "time_min",
+          "enzyme_ratio_pct"
+        ],
+        "title": "InverseDesignBounds",
+        "type": "object"
+      },
+      "InverseDesignEdit": {
+        "properties": {
+          "from_residue": {
+            "title": "From Residue",
+            "type": "string"
+          },
+          "position": {
+            "description": "1-based position in the submitted sequence.",
+            "title": "Position",
+            "type": "integer"
+          },
+          "to_residue": {
+            "title": "To Residue",
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "from_residue",
+          "to_residue"
+        ],
+        "title": "InverseDesignEdit",
+        "type": "object"
+      },
+      "InverseDesignRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "max_edits": {
+            "default": 0,
+            "description": "How many single-residue swaps the design may use. Swaps are tried only when the conditions alone cannot reach the target; they rarely add more than a few percentage points and cost many more forward-model calls.",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Max Edits",
+            "type": "integer"
+          },
+          "pathway": {
+            "description": "The digestion pathway, as in a hydrolysis condition.",
+            "enum": [
+              "pepsin_only",
+              "trypsin_only",
+              "chymotrypsin_only",
+              "intestinal",
+              "gastric_to_intestinal"
+            ],
+            "title": "Pathway",
+            "type": "string"
+          },
+          "seed": {
+            "default": 1,
+            "description": "The search is deterministic for a seed; another seed can give another, equally good design. 0 is not allowed: the search library reads it as \"pick a random seed\".",
+            "minimum": 1.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "sequence": {
+            "description": "The protein to hydrolyse: one chain of the 20 standard amino acids.",
+            "maxLength": 1000,
+            "minLength": 2,
+            "title": "Sequence",
+            "type": "string"
+          },
+          "target_dh_pct": {
+            "description": "The degree of hydrolysis to reach (%). A design is a hit when the predicted value is within 1 percentage point of it.",
+            "exclusiveMaximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Target Dh Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "sequence",
+          "pathway",
+          "target_dh_pct"
+        ],
+        "title": "InverseDesignRequest",
+        "type": "object"
+      },
+      "InverseDesignResponse": {
+        "properties": {
+          "bounds": {
+            "description": "The box the conditions were searched in, per stage. These are working placeholders, not laboratory limits.",
+            "items": {
+              "$ref": "#/components/schemas/InverseDesignBounds"
+            },
+            "title": "Bounds",
+            "type": "array"
+          },
+          "edited_sequence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sequence with the edits applied; null when there are none.",
+            "title": "Edited Sequence"
+          },
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/InverseDesignEdit"
+            },
+            "title": "Edits",
+            "type": "array"
+          },
+          "error_pp": {
+            "description": "Distance of the prediction from the target, in percentage points.",
+            "title": "Error Pp",
+            "type": "number"
+          },
+          "forward_model_calls": {
+            "title": "Forward Model Calls",
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "pathway": {
+            "enum": [
+              "pepsin_only",
+              "trypsin_only",
+              "chymotrypsin_only",
+              "intestinal",
+              "gastric_to_intestinal"
+            ],
+            "title": "Pathway",
+            "type": "string"
+          },
+          "predicted_dh_pct": {
+            "description": "The forward model's prediction for the returned conditions and edits, not a measurement.",
+            "title": "Predicted Dh Pct",
+            "type": "number"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/InverseDesignStage"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "status": {
+            "description": "hit: the predicted DH is within 1 percentage point of the target. target_above_reachable: the target is above what the conditions and the allowed swaps reach. not_converged: the search ended short of the target.",
+            "enum": [
+              "hit",
+              "target_above_reachable",
+              "not_converged"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          },
+          "target_dh_pct": {
+            "title": "Target Dh Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "status",
+          "success",
+          "pathway",
+          "target_dh_pct",
+          "predicted_dh_pct",
+          "error_pp",
+          "stages",
+          "edits",
+          "bounds",
+          "forward_model_calls",
+          "seconds",
+          "notes"
+        ],
+        "title": "InverseDesignResponse",
+        "type": "object"
+      },
+      "InverseDesignStage": {
+        "properties": {
+          "enzyme_ratio_pct": {
+            "description": "Enzyme to protein mass ratio (% w/w) of this stage, for each enzyme of it.",
+            "title": "Enzyme Ratio Pct",
+            "type": "number"
+          },
+          "enzymes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enzymes",
+            "type": "array"
+          },
+          "ph": {
+            "title": "Ph",
+            "type": "number"
+          },
+          "temperature_c": {
+            "title": "Temperature C",
+            "type": "number"
+          },
+          "time_min": {
+            "title": "Time Min",
+            "type": "number"
+          }
+        },
+        "required": [
+          "enzymes",
+          "ph",
+          "temperature_c",
+          "time_min",
+          "enzyme_ratio_pct"
+        ],
+        "title": "InverseDesignStage",
+        "type": "object"
+      },
       "JobResultsResponse": {
         "properties": {
           "candidates": {
@@ -4563,6 +6907,17 @@
             "title": "Job Id",
             "type": "string"
           },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
           "run_state": {
             "default": "submitted",
             "title": "Run State",
@@ -4580,9 +6935,42 @@
             "default": "pending",
             "title": "Stage"
           },
+          "stage_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Label"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
           },
           "vertex_state": {
             "title": "Vertex State",
@@ -4800,6 +7188,103 @@
           "allergen_source_flags"
         ],
         "title": "LibrarySummaryResponse",
+        "type": "object"
+      },
+      "LotFigure": {
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd"
+          }
+        },
+        "required": [
+          "mean",
+          "sd",
+          "n"
+        ],
+        "title": "LotFigure",
+        "type": "object"
+      },
+      "LotFingerprint": {
+        "additionalProperties": false,
+        "properties": {
+          "lot_id": {
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "n_peptides": {
+            "title": "N Peptides",
+            "type": "integer"
+          },
+          "n_runs": {
+            "title": "N Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lot_id",
+          "n_runs",
+          "n_peptides"
+        ],
+        "title": "LotFingerprint",
+        "type": "object"
+      },
+      "MassBalance": {
+        "additionalProperties": false,
+        "description": "Where the input went, in g of dry solids (process_mass): the ingredient plus the mass discarded at each step.",
+        "properties": {
+          "closure_percent": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "(ingredient + pellet + retentate + drying loss) / input; unknown while any stream is, never defaulted to 100."
+          },
+          "drying_loss_g": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Dry solids lost in drying, not water."
+          },
+          "ingredient_g": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "input_g": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "pellet_g": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Discarded at solubilization."
+          },
+          "retentate_g": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Discarded at fractionation; 0 (n 0, no basis) when fractionation is not applied."
+          },
+          "unaccounted_percent": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "100 minus the closure: the loss that shows where the process leaks."
+          }
+        },
+        "required": [
+          "input_g",
+          "ingredient_g",
+          "pellet_g",
+          "retentate_g",
+          "drying_loss_g",
+          "closure_percent",
+          "unaccounted_percent"
+        ],
+        "title": "MassBalance",
         "type": "object"
       },
       "MatrixRow": {
@@ -5072,7 +7557,7 @@
       },
       "Measurement": {
         "additionalProperties": false,
-        "description": "One measured value of one peptide lot.\n\nRequired (typed by a person): candidate_id, lot_id, type, value, unit, method.\nEverything else has a default. For glp1_secretion also: conditions.concentration\nwith unit, assay.cell_model and assay.glp1_form.",
+        "description": "One measured value of one lot of a candidate: a purified peptide, or a hydrolysate (`candidate_id` is then `<protein>@<condition>`).\n\nRequired (typed by a person): candidate_id, lot_id, type, value, unit, method.\nEverything else has a default. For glp1_secretion also: conditions.concentration\nwith unit, assay.cell_model and assay.glp1_form.",
         "properties": {
           "analysis_version": {
             "anyOf": [
@@ -5085,6 +7570,18 @@
             ],
             "title": "Analysis Version"
           },
+          "analyte": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "composition: protein, moisture, ash or salt. marker_content: the marker peptide's sequence, a consistency marker for QC, not the active constituent. contaminant_level: the contaminant.",
+            "title": "Analyte"
+          },
           "assay": {
             "anyOf": [
               {
@@ -5094,6 +7591,22 @@
                 "type": "null"
               }
             ]
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dry",
+                  "as_is"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry solids or as is. Required for process_mass, composition and marker_content.",
+            "title": "Basis"
           },
           "c_terminus": {
             "default": "free",
@@ -5105,8 +7618,10 @@
             "type": "string"
           },
           "candidate_id": {
+            "description": "The peptide, or the hydrolysate `<protein>@<condition>` (enzyme, enzyme-to-substrate ratio, protein concentration, pH, temperature, time, inactivation).",
             "examples": [
-              "PEP-001"
+              "PEP-001",
+              "PRT-0001@C-31428458"
             ],
             "minLength": 1,
             "title": "Candidate Id",
@@ -5116,7 +7631,7 @@
             "$ref": "#/components/schemas/Conditions"
           },
           "lot_id": {
-            "description": "Synthesized peptide batch tested.",
+            "description": "One independent production run (hydrolysate) or synthesized peptide batch tested.",
             "examples": [
               "LOT-001"
             ],
@@ -5125,8 +7640,11 @@
             "type": "string"
           },
           "material_type": {
-            "const": "peptide",
             "default": "peptide",
+            "enum": [
+              "peptide",
+              "hydrolysate"
+            ],
             "title": "Material Type",
             "type": "string"
           },
@@ -5175,15 +7693,48 @@
             "title": "Notes"
           },
           "operator": {
-            "default": "unknown",
-            "title": "Operator",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Left empty, it is the experiment's operator.",
+            "title": "Operator"
           },
           "performed_at": {
-            "description": "When the test was done.",
-            "format": "date-time",
-            "title": "Performed At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the test was done. Left empty, it is the experiment's time.",
+            "title": "Performed At"
+          },
+          "process_step": {
+            "anyOf": [
+              {
+                "enum": [
+                  "input",
+                  "solubilization",
+                  "fractionation",
+                  "drying",
+                  "ingredient"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "process_recovery and process_mass: the step of the process the value belongs to.",
+            "title": "Process Step"
           },
           "product_form": {
             "anyOf": [
@@ -5333,8 +7884,30 @@
         "type": "object"
       },
       "MeasurementSummary": {
-        "description": "What the usable measurements of one candidate lot add up to for one type, unit and set of conditions. Real and test data are never added together.",
+        "description": "What the usable measurements of one candidate lot add up to for one type, unit, set of conditions, basis, analyte, process step and product form. Real and test data are never added together.",
         "properties": {
+          "analyte": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyte"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
           "conditions": {
             "$ref": "#/components/schemas/Conditions"
           },
@@ -5360,6 +7933,17 @@
           "n_pending": {
             "title": "N Pending",
             "type": "integer"
+          },
+          "process_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Step"
           },
           "product_form": {
             "anyOf": [
@@ -5427,7 +8011,16 @@
           "content_uniformity",
           "microbial_count",
           "glp1_secretion",
-          "cell_viability"
+          "cell_viability",
+          "degree_of_hydrolysis",
+          "process_recovery",
+          "process_mass",
+          "composition",
+          "marker_content",
+          "hygroscopicity",
+          "water_activity",
+          "turbidity",
+          "powder_flow"
         ],
         "title": "MeasurementType",
         "type": "string"
@@ -6203,6 +8796,353 @@
         "title": "ModelManifest",
         "type": "object"
       },
+      "PairSimilarity": {
+        "additionalProperties": false,
+        "properties": {
+          "cosine": {
+            "description": "Cosine similarity of the lots' peptide abundance vectors: 1 for identical profiles, 0 when none is shared.",
+            "title": "Cosine",
+            "type": "number"
+          },
+          "lot_a": {
+            "title": "Lot A",
+            "type": "string"
+          },
+          "lot_b": {
+            "title": "Lot B",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lot_a",
+          "lot_b",
+          "cosine"
+        ],
+        "title": "PairSimilarity",
+        "type": "object"
+      },
+      "PeptideCall": {
+        "properties": {
+          "observed_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Percent"
+          },
+          "predicted_mass_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Mass Percent"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "string"
+          },
+          "status": {
+            "description": "confirmed: predicted and observed. not_observed: predicted only. unexpected: observed only.",
+            "enum": [
+              "confirmed",
+              "not_observed",
+              "unexpected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "status",
+          "observed_percent",
+          "predicted_mass_percent"
+        ],
+        "title": "PeptideCall",
+        "type": "object"
+      },
+      "PeptideComparison": {
+        "properties": {
+          "digestion_state": {
+            "title": "Digestion State",
+            "type": "string"
+          },
+          "explained_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Abundance of the observed peptides that were predicted / abundance of all observed, 0 to 1.",
+            "title": "Explained Share"
+          },
+          "label": {
+            "const": "OBSERVED",
+            "default": "OBSERVED",
+            "title": "Label",
+            "type": "string"
+          },
+          "lot_id": {
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "peptides": {
+            "items": {
+              "$ref": "#/components/schemas/PeptideCall"
+            },
+            "title": "Peptides",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lot_id",
+          "digestion_state",
+          "explained_share",
+          "peptides"
+        ],
+        "title": "PeptideComparison",
+        "type": "object"
+      },
+      "PeptideEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "charge": {
+            "minimum": 1.0,
+            "title": "Charge",
+            "type": "integer"
+          },
+          "mz": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mz"
+          },
+          "raw_intensity": {
+            "minimum": 0.0,
+            "title": "Raw Intensity",
+            "type": "number"
+          },
+          "relative_abundance_percent": {
+            "description": "Share of the run's total signal, percent.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Relative Abundance Percent",
+            "type": "number"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "raw_intensity",
+          "relative_abundance_percent",
+          "charge"
+        ],
+        "title": "PeptideEntry",
+        "type": "object"
+      },
+      "PeptideList": {
+        "additionalProperties": false,
+        "description": "The peptides one LC-MS/MS run observed in one lot of a hydrolysate.",
+        "properties": {
+          "candidate_id": {
+            "description": "The hydrolysate, `<protein id>@<condition id>`.",
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "digestion_state": {
+            "default": "none",
+            "description": "none: the lot as made. before / after: the lot before and after the simulated digestion.",
+            "enum": [
+              "none",
+              "before",
+              "after"
+            ],
+            "title": "Digestion State",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PeptideEntry"
+            },
+            "minItems": 1,
+            "title": "Entries",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_test_data": {
+            "default": false,
+            "title": "Is Test Data",
+            "type": "boolean"
+          },
+          "label": {
+            "const": "OBSERVED",
+            "default": "OBSERVED",
+            "title": "Label",
+            "type": "string"
+          },
+          "lot_id": {
+            "description": "One independent production run.",
+            "minLength": 1,
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "method": {
+            "description": "The LC-MS/MS method.",
+            "minLength": 1,
+            "title": "Method",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "performed_at": {
+            "format": "date-time",
+            "title": "Performed At",
+            "type": "string"
+          },
+          "qc_status": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "passed",
+              "failed"
+            ],
+            "title": "Qc Status",
+            "type": "string"
+          },
+          "version_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filled in by the system on save.",
+            "title": "Version Hash"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "lot_id",
+          "method",
+          "entries"
+        ],
+        "title": "PeptideList",
+        "type": "object"
+      },
+      "Potency": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_concentration": {
+            "$ref": "#/components/schemas/EffectiveConcentration"
+          },
+          "marker_content_mg_per_g": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasuredInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "marker_observed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether LC-MS/MS observed the marker in this lot's fingerprint.",
+            "title": "Marker Observed"
+          },
+          "marker_peptide": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marker Peptide"
+          },
+          "specification": {
+            "enum": [
+              "marker_peptide",
+              "glp1_activity"
+            ],
+            "title": "Specification",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "The specification's value: mg marker peptide per g (marker_peptide), or mL brought to the effective concentration per g (glp1_activity: 1000 / effective concentration)."
+          }
+        },
+        "required": [
+          "specification",
+          "unit",
+          "value",
+          "marker_peptide",
+          "marker_observed",
+          "marker_content_mg_per_g",
+          "effective_concentration"
+        ],
+        "title": "Potency",
+        "type": "object"
+      },
       "ProductionCost": {
         "additionalProperties": false,
         "properties": {
@@ -6428,6 +9368,40 @@
         "title": "ProductionResult",
         "type": "object"
       },
+      "Reconciliation": {
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "peptides": {
+            "items": {
+              "$ref": "#/components/schemas/PeptideComparison"
+            },
+            "title": "Peptides",
+            "type": "array"
+          },
+          "relative_error_limit": {
+            "title": "Relative Error Limit",
+            "type": "number"
+          },
+          "scalars": {
+            "items": {
+              "$ref": "#/components/schemas/ScalarComparison"
+            },
+            "title": "Scalars",
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "relative_error_limit",
+          "scalars",
+          "peptides"
+        ],
+        "title": "Reconciliation",
+        "type": "object"
+      },
       "RejectionSummary": {
         "description": "Candidates removed from stage 5 on. Only runs made after this was added carry it.",
         "properties": {
@@ -6589,6 +9563,170 @@
           }
         },
         "title": "RouteAGAParams",
+        "type": "object"
+      },
+      "ScalarComparison": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "measured - predicted.",
+            "title": "Error"
+          },
+          "gap_flag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the relative error is above the limit: the prediction method is flagged, the measurement is not.",
+            "title": "Gap Flag"
+          },
+          "measured_confidence": {
+            "enum": [
+              "UNKNOWN",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Measured Confidence",
+            "type": "string"
+          },
+          "measured_lots": {
+            "title": "Measured Lots",
+            "type": "integer"
+          },
+          "measurement_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Measurement Ids",
+            "type": "array"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "string"
+          },
+          "relative_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "|measured - predicted| / measured; None when the measured value is 0 or either value is missing.",
+            "title": "Relative Error"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "used": {
+            "description": "The label of the value that counts.",
+            "enum": [
+              "MEASURED",
+              "ASSUMED",
+              "PREDICTED",
+              "UNKNOWN"
+            ],
+            "title": "Used",
+            "type": "string"
+          },
+          "values": {
+            "description": "Every value there is, highest precedence first.",
+            "items": {
+              "$ref": "#/components/schemas/Valued"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quantity",
+          "unit",
+          "values",
+          "used",
+          "error",
+          "relative_error",
+          "gap_flag",
+          "measured_lots",
+          "measured_confidence",
+          "measurement_ids"
+        ],
+        "title": "ScalarComparison",
+        "type": "object"
+      },
+      "Serving": {
+        "additionalProperties": false,
+        "properties": {
+          "dissolving_volume_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dissolving Volume Ml"
+          },
+          "effective_concentration_mg_per_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Concentration Mg Per Ml"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "resulting_mg_per_ml": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Mg Per Ml"
+          },
+          "serving_mass_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Mass G"
+          }
+        },
+        "required": [
+          "serving_mass_g",
+          "dissolving_volume_ml",
+          "resulting_mg_per_ml",
+          "effective_concentration_mg_per_ml",
+          "note"
+        ],
+        "title": "Serving",
         "type": "object"
       },
       "Stage11CosmeticRequest": {
@@ -8143,6 +11281,36 @@
         "title": "Stage9Request",
         "type": "object"
       },
+      "StageConditions": {
+        "additionalProperties": false,
+        "properties": {
+          "ph": {
+            "maximum": 14.0,
+            "minimum": 0.0,
+            "title": "Ph",
+            "type": "number"
+          },
+          "temperature_c": {
+            "description": "deg C",
+            "exclusiveMinimum": -273.15,
+            "title": "Temperature C",
+            "type": "number"
+          },
+          "time_min": {
+            "description": "minutes",
+            "minimum": 0.0,
+            "title": "Time Min",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ph",
+          "temperature_c",
+          "time_min"
+        ],
+        "title": "StageConditions",
+        "type": "object"
+      },
       "TheoreticalYield": {
         "additionalProperties": false,
         "description": "A ceiling from the sequences and the digestion pathway alone, not a forecast.",
@@ -8203,6 +11371,84 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "Valued": {
+        "properties": {
+          "label": {
+            "enum": [
+              "MEASURED",
+              "ASSUMED",
+              "PREDICTED"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "Valued",
+        "type": "object"
+      },
+      "YieldChain": {
+        "additionalProperties": false,
+        "description": "substrate protein x soluble fraction x fractionation recovery x drying recovery, all on dry solids.",
+        "properties": {
+          "dry_ingredient_mg": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "drying_recovery": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "fraction_kept_mg": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "fractionation": {
+            "enum": [
+              "applied",
+              "not_applied"
+            ],
+            "title": "Fractionation",
+            "type": "string"
+          },
+          "fractionation_recovery": {
+            "$ref": "#/components/schemas/MeasuredInput",
+            "description": "Counted as 1 (n 0, no basis) when fractionation is not applied."
+          },
+          "fractionation_status": {
+            "description": "not applied (counted as 1), measured, or not measured.",
+            "title": "Fractionation Status",
+            "type": "string"
+          },
+          "overall_yield_g_per_g": {
+            "$ref": "#/components/schemas/Figure",
+            "description": "g dry ingredient per g substrate protein; needs no mass."
+          },
+          "soluble_fraction": {
+            "$ref": "#/components/schemas/MeasuredInput"
+          },
+          "soluble_hydrolysate_mg": {
+            "$ref": "#/components/schemas/Figure"
+          }
+        },
+        "required": [
+          "soluble_fraction",
+          "fractionation",
+          "fractionation_status",
+          "fractionation_recovery",
+          "drying_recovery",
+          "soluble_hydrolysate_mg",
+          "fraction_kept_mg",
+          "dry_ingredient_mg",
+          "overall_yield_g_per_g"
+        ],
+        "title": "YieldChain",
         "type": "object"
       }
     }
@@ -8269,6 +11515,45 @@
           }
         },
         "summary": "Food Digestion Settings"
+      }
+    },
+    "/api/v1/food/hydrolysate/inverse-design": {
+      "post": {
+        "description": "Find process conditions (and, if allowed, a few single-residue swaps) for which the hydrolysis simulation predicts the target degree of hydrolysis. It runs the hybrid inverse engine\n(CMA-ES on the conditions, greedy swaps only if the conditions alone fall short) around the forward simulation. Read the notes in the response before using a design.",
+        "operationId": "run_hydrolysate_inverse_design_api_v1_food_hydrolysate_inverse_design_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InverseDesignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InverseDesignResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Hydrolysate Inverse Design"
       }
     },
     "/api/v1/food/library/proteins": {
@@ -8451,7 +11736,7 @@
     },
     "/api/v1/jobs/food/create": {
       "post": {
-        "description": "Start a food-peptide run: digestion, generation, screening, gut stability, ranking and a provenance check.\n\nTwo input modes. **Upload**: send `fasta` and `food_source`; every record is checked (a record that fails is reported in `rejected`, and a FASTA with no usable record is a 422),\nand each record is compared with the food protein library: a protein that is not in the library is not rejected, it is reported as `not_in_library` and keeps what you supplied.\n**Library**: send `library_proteins` (substrate ids from `GET /api/v1/food/library/proteins`); their family, allergen-source flag and release come from the library.\nWith DEV_MODE the job runs as a local process on local weights, otherwise as a Vertex AI Custom Job.",
+        "description": "Start a food-peptide run: digestion, generation, screening, gut stability, ranking and a provenance check.\n\nTwo input modes. **Upload**: send `fasta` and `food_source`; every record is checked (a record that fails is reported in `rejected`, and a FASTA with no usable record is a 422),\nand each record is compared with the food protein library: a protein that is not in the library is not rejected, nothing is reported about it and it keeps what you supplied.\n**Library**: send `library_proteins` (substrate ids from `GET /api/v1/food/library/proteins`); their family, allergen-source flag and release come from the library.\nWith DEV_MODE the job runs as a local process on local weights, otherwise as a Vertex AI Custom Job.",
         "operationId": "create_food_job_api_v1_jobs_food_create_post",
         "requestBody": {
           "content": {
@@ -8546,7 +11831,7 @@
     },
     "/api/v1/jobs/food/{job_id}/assay-data-summary": {
       "get": {
-        "description": "What the usable measurements of one candidate lot add up to: mean, sample standard deviation, count and pending count per type, unit and set of conditions. A measurement with QC failed is left out,\nand so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out; `experiment_id` keeps only the measurements of that experiment.",
+        "description": "What the usable measurements of one candidate add up to. With `lot_id`: the lot's mean, sample standard deviation, count and pending count per type, unit, set of conditions, basis, analyte, process step and product form.\nWithout it (hydrolysate runs): the batch rows, from the lot means: M, the SD between lots, the CV, the pending and failed counts and the confidence (0 lots UNKNOWN, 1 LOW, 2 MEDIUM, 3 or more HIGH within the CV limit, above it LOW with\na note to repeat). A measurement with QC failed is left out, and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out;\n`experiment_id` keeps only the measurements of that experiment. 422 without `lot_id` for a purified run.",
         "operationId": "get_food_assay_data_summary_api_v1_jobs_food__job_id__assay_data_summary_get",
         "parameters": [
           {
@@ -8570,10 +11855,17 @@
           {
             "in": "query",
             "name": "lot_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "Lot Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lot Id"
             }
           },
           {
@@ -8726,7 +12018,7 @@
     },
     "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/assay-data": {
       "post": {
-        "description": "Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement\nis an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the\nmodel's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;\n409 for an archived-only run or when the file kept changing while saving.",
+        "description": "Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement\nis an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the\nmodel's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot and type, or whose experiment is stored with another `is_test_data`;\n409 for an archived-only run or when the file kept changing while saving.",
         "operationId": "post_food_assay_data_api_v1_jobs_food__job_id__candidates__peptide_id__assay_data_post",
         "parameters": [
           {
@@ -8781,6 +12073,140 @@
           }
         },
         "summary": "Post Food Assay Data"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/peptide-lists": {
+      "post": {
+        "description": "Record the peptides one LC-MS/MS run observed in a lot of a final hydrolysate (sequence, raw intensity, relative abundance in percent adding up to 100, charge, optional m/z; `digestion_state` none, before or after), in the run's `assay_data.json` next to the\nhydrolysate's experiments. They are observations, kept apart from the simulated composition. 404 when the run is unknown or unfinished or the hydrolysate is not a final one of it; 422 when the body is for another hydrolysate or reuses an id; 409 when the file kept changing while saving.",
+        "operationId": "post_food_peptide_list_api_v1_jobs_food__job_id__candidates__peptide_id__peptide_lists_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "peptide_id",
+            "required": true,
+            "schema": {
+              "title": "Peptide Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeptideList"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodPeptideListSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Food Peptide List"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/derived-values": {
+      "get": {
+        "description": "Values Module E works out for a hydrolysate from its measurements and peptide lists, per lot and then across lots (M, SD between lots, CV, confidence), each with its source measurements and method: the yield chain (`fractionation_applied` says whether it was done; unset, a value entered for it means it was; a skipped step counts as 1), the dry-basis mass-balance closure (null while a stream is missing), marker retention after digestion, the effective concentration in mg/mL (a 4-parameter logistic EC50 from 5 or more\nconcentrations with viability at least 80 % and passing controls, else the minimum effective concentration at alpha 0.05, never averaged together) and the peptide-list cosine similarity between lots. Real and test data are separate rows. 404 for a hydrolysate that is not a final one of a hydrolysate run.",
+        "operationId": "get_food_derived_values_api_v1_jobs_food__job_id__derived_values_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_test_data",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Test Data",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fractionation_applied",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fractionation Applied"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodDerivedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Derived Values"
       }
     },
     "/api/v1/jobs/food/{job_id}/dossiers/{peptide_id}": {
@@ -8943,6 +12369,317 @@
         "summary": "Post Food Formulation Assessment"
       }
     },
+    "/api/v1/jobs/food/{job_id}/hydrolysate-dossiers.pdf": {
+      "get": {
+        "description": "One PDF of the best 25 hydrolysates of a finished hydrolysate run, best first, one page each: the protein, the hydrolysis condition, the degree of hydrolysis after each stage, the predicted endpoints (aggregation, cytotoxicity,\nsolubility, bitterness, GLP-1 activity) with how much of the mass the models could not score, and the 10 fragments with the most mass. Everything on a page is a prediction, and the page says so. 404 for an unknown or unfinished run; 409 for\na run that is not a hydrolysate run.",
+        "operationId": "get_food_hydrolysate_dossiers_pdf_api_v1_jobs_food__job_id__hydrolysate_dossiers_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Hydrolysate Dossiers Pdf"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/hydrolysate-formulation-assessment": {
+      "post": {
+        "description": "Module F for one lot of a final hydrolysate of a finished hydrolysate run: the formulation matrix, one row per attribute, form (tablet_capsule, powder_sachet, ready_to_drink) and group of measurements, with the dose as the\nmain constraint: the serving mass, the effective concentration and potency (Module D), and for tablet/capsule the units per serving from an ASSUMED fill mass, flagged when above the assumed practical maximum. Composition replaces\npurity; stability, digestion survival and content uniformity are read for the marker peptide or potency; hygroscopicity, water activity, turbidity, flowability and compressibility are added; bitterness is marked high and sits\nbeside the degree of hydrolysis. Confidence follows Module D: HIGH needs 3 or more lots within the spread limit (CV 0.25), MEDIUM 2 lots, LOW 1. A row with no measurement is UNKNOWN with the test it needs. Nothing is stored.\n404 for a hydrolysate that is not a final one of the run.",
+        "operationId": "post_food_hydrolysate_formulation_assessment_api_v1_jobs_food__job_id__hydrolysate_formulation_assessment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HydrolysateFormulationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydrolysateFormulationResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Food Hydrolysate Formulation Assessment"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/hydrolysate-production-assessment": {
+      "post": {
+        "description": "Module D for one lot of a final hydrolysate of a finished hydrolysate run, all on dry solids: the measured DH beside the simulated one, the yield chain (soluble fraction, fractionation recovery, drying recovery) and its mass-balance\nclosure, the composition, the potency (marker peptide or GLP-1 effective concentration), the materials cost (protein and enzyme only) per g and per effective dose, the variability across batches and the LC-MS/MS fingerprint\nsimilarity. A figure is null when a measurement it needs is missing. 404 for a hydrolysate that is not a final one of the run; 422 for an experiment without measurements of the lot or a price for an enzyme the pathway does not use.",
+        "operationId": "post_food_hydrolysate_production_assessment_api_v1_jobs_food__job_id__hydrolysate_production_assessment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HydrolysateProductionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydrolysateProductionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Food Hydrolysate Production Assessment"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/hydrolysates": {
+      "get": {
+        "description": "The final hydrolysates of a finished hydrolysate run, best first, each with its protein, condition, cheap-filter scores, endpoint aggregation and ranking. Empty until the job has succeeded; 409 for a purified-peptide run.",
+        "operationId": "get_food_job_hydrolysates_api_v1_jobs_food__job_id__hydrolysates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydrolysateResultsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Job Hydrolysates"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/hydrolysates/{hydrolysate_id}/composition": {
+      "get": {
+        "description": "The simulated composition of one final hydrolysate: the DH after each stage, the cleavage probability summary and the `limit` fragments with the most mass.",
+        "operationId": "get_food_job_hydrolysate_composition_api_v1_jobs_food__job_id__hydrolysates__hydrolysate_id__composition_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "hydrolysate_id",
+            "required": true,
+            "schema": {
+              "title": "Hydrolysate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydrolysateCompositionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Job Hydrolysate Composition"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/peptide-lists": {
+      "get": {
+        "description": "The saved peptide lists of the run, optionally of one hydrolysate and one lot.",
+        "operationId": "get_food_peptide_lists_api_v1_jobs_food__job_id__peptide_lists_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "candidate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Candidate Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lot_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodPeptideListsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Peptide Lists"
+      }
+    },
     "/api/v1/jobs/food/{job_id}/production-assessment": {
       "post": {
         "description": "Module D for one ranked peptide of a finished run, made from one protein of the run by one digestion pathway: the theoretical yield, the actual yield after the release efficiency, purification recovery and purity measured for the lot, and the cost. The measurements are the lot's real ones (no test data, no failed QC, none made for a product form) from the run's assay data; `experiment_id` keeps only those taken under the conditions of that experiment, and when the lot has several sets of conditions and no experiment is given the figure is null with a note. A figure is null when an input it needs is missing. 404 for an unknown run or peptide; 422 for a designed peptide, a protein that is not one of the run's or does not contain the peptide, an unknown pathway or an experiment without measurements for the lot.",
@@ -9039,6 +12776,55 @@
           }
         },
         "summary": "Get Food Run Proteins"
+      }
+    },
+    "/api/v1/jobs/food/{job_id}/reconciliation": {
+      "get": {
+        "description": "Measured against predicted for a hydrolysate (real data only, QC not failed). The degree of hydrolysis shows the measured value (M across lots) beside the simulated one, with the error (measured minus predicted), the relative error (|measured minus predicted| / measured) and\na flag above 0.25 that flags the prediction method only. Each peptide list of a lot is compared with the simulated composition: every peptide is confirmed (predicted and observed), not observed (predicted only) or unexpected (observed only), and the explained share is the observed abundance that\nwas predicted. Nothing here changes a rank, a prediction or an evidence class. 404 for a hydrolysate that is not a final one of a hydrolysate run.",
+        "operationId": "get_food_reconciliation_api_v1_jobs_food__job_id__reconciliation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reconciliation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Food Reconciliation"
       }
     },
     "/api/v1/jobs/food/{job_id}/results": {

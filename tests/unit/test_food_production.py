@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from food.a_proteins.fasta import Substrate  # noqa: E402
-from food.b_digestion.masses import avg_mass  # noqa: E402
+from food.b_digestion.purified_peptide.masses import avg_mass  # noqa: E402
 from food.d_production import stage  # noqa: E402
 from food.d_production.schema import ProductionRequest  # noqa: E402
 from food.e_validation.stage import add_experiment  # noqa: E402

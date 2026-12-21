@@ -61,7 +61,7 @@ class Figure(_Strict):
     yield figure (a cost from prices alone)."""
 
     value: float | None
-    basis: Literal["THEORETICAL", "MEASURED"] | None
+    basis: Literal["THEORETICAL", "MEASURED", "ASSUMED", "PREDICTED"] | None
 
 
 class MeasuredInput(_Strict):

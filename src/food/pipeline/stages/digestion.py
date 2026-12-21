@@ -1,4 +1,4 @@
-"""s03_food_digestion: the proteins in the run context become one FoodPeptideCandidate per unique digestion peptide, with every origin kept."""
+"""food_digestion: the proteins in the run context become one FoodPeptideCandidate per unique digestion peptide, with every origin kept."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from collections import defaultdict
 
 from common.logging import get_logger
 from pipeline.base import CandidateStage, RunContext
-from food.b_digestion.engine import run as digest
-from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide.engine import run as digest
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 from schemas.candidate import Candidate
 from food.shared.candidate import FoodPeptideCandidate, ParentOrigin
 from schemas.run_config import StageConfig
@@ -44,7 +44,7 @@ def parent_origin(o: dict, protein) -> ParentOrigin:
 
 
 class FoodDigestion(CandidateStage):
-    name = "s03_food_digestion"
+    name = "food_digestion"
     snapshot = False  # recomputed from the proteins and the digestion settings
     requires: set[str] = set()
     produces = {"origin_type", "parents"}

@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from food.b_digestion import masses
+from food.b_digestion.purified_peptide import masses
 from food.shared.liabilities import liability_sites
 from food.a_proteins.fasta import TERMINUS_MEANING
 
@@ -46,7 +46,7 @@ REVIEW_DECISIONS = ("approve", "hold", "reject")
 
 #: Always true of a candidate of this pipeline.
 NOT_ESTABLISHED = [
-    "GLP-1 secretion: no efficacy prediction is made. The GLP-1 classifier is not validated and is never used to rank.",
+    "GLP-1 secretion: no efficacy prediction is made. The GLP-1 classifier is not validated, yet it sets the GLP-1 gate and is a ranking objective.",
     "Safety: in-vitro and in-silico screens are not a safety clearance.",
     "Digestion: a cleavage site is a hypothesis. A fragment from the digestion rules is theoretical until LC-MS/MS observes it.",
     "Claims: an in-vitro GLP-1 result does not support consumer claims or systemic efficacy.",
@@ -479,11 +479,19 @@ def gate_summary(shortlisted: list[str], current: dict[str, dict]) -> dict:
 
 
 STAGE_LABEL = {
-    "s03_food_digestion": "Digested peptides, every protein and pathway",
-    "s04_food_generation": "Designed peptides added",
-    "s05_food_screening": "Hard rules, then the best of the pool sent to the models",
-    "s06_food_gut_stability": "Predicted cleavage by gut proteases",
-    "s07_food_ranking_decision": "Pareto ranking with the GLP-1 gate and the caps",
+    "food_digestion": "Digested peptides, every protein and pathway",
+    "food_generation": "Designed peptides added",
+    "food_screening": "Hard rules, then the best of the pool sent to the models",
+    "food_gut_stability": "Predicted cleavage by gut proteases",
+    "food_ranking_decision": "Pareto ranking with the GLP-1 gate and the caps",
+}
+#: The names the stages had before they lost their sNN prefix: the audit log of an older run holds them.
+LEGACY_STAGE_NAMES = {
+    "s03_food_digestion": "food_digestion",
+    "s04_food_generation": "food_generation",
+    "s05_food_screening": "food_screening",
+    "s06_food_gut_stability": "food_gut_stability",
+    "s07_food_ranking_decision": "food_ranking_decision",
 }
 CUT_TO_MODEL_POOL = "not_in_model_shortlist"
 REASON_LABEL = {"non_standard_residue": "a residue other than the 20 standard amino acids", "too_short": "shorter than the minimum length", "too_long": "longer than the maximum length",
@@ -500,7 +508,8 @@ def stage_rows(audit: list[dict], *, stage_labels=STAGE_LABEL, reason_labels=REA
     for a in audit:
         if a.get("kind") != "candidate_stage":
             continue
-        rows.append({"stage": a["stage"], "label": stage_labels.get(a["stage"], a["stage"]), "n_in": a.get("n_in"), "n_out": a.get("n_out"),
+        stage = LEGACY_STAGE_NAMES.get(a["stage"], a["stage"])
+        rows.append({"stage": stage, "label": stage_labels.get(stage) or stage_labels.get(a["stage"], stage), "n_in": a.get("n_in"), "n_out": a.get("n_out"),
                      "removed": {reason_labels.get(k, k): v for k, v in (a.get("rejection_reasons") or {}).items()}})
     return rows
 
@@ -510,11 +519,11 @@ def ranking_summary(report: dict, audit: list[dict], n_shortlisted: int | None =
     """What the results route and the reports say about how the ranking was made. A value an older run did not record is None, never a guess."""
     rules, gate, facts = report.get("rules") or {}, report.get("gate") or {}, report.get("facts") or {}
     stages = stage_rows(audit, stage_labels=stage_labels, reason_labels=reason_labels)
-    s05 = next((s for s in stages if s["stage"] == "s05_food_screening"), None)
+    s05 = next((s for s in stages if s["stage"] == "food_screening"), None)
     cut = reason_labels[CUT_TO_MODEL_POOL]
     return {
         "stages": stages,
-        "ranked": next((s["n_out"] for s in stages if s["stage"] == "s07_food_ranking_decision"), None),
+        "ranked": next((s["n_out"] for s in stages if s["stage"] == "food_ranking_decision"), None),
         "shortlisted": n_shortlisted,
         "pool_sent_to_the_models": s05["n_out"] if s05 else None,
         "hard_rules": {"standard_residues_only": True, "min_length": rules.get("min_length"), "max_length": rules.get("max_length"),

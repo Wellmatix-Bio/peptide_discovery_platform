@@ -6,7 +6,7 @@ import copy
 
 import pytest
 
-from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 from food.shared import run_store
 from food.shared.derived import ORIGIN_DERIVED, PEPTIDE_DERIVED, restore_derived, without_derived
 from food.shared.module_entities import Protein
@@ -87,7 +87,7 @@ def test_a_ranked_peptide_is_written_without_them_and_reloads_whole(run_dir):
         id="PEP-E71BA4CDA492", sequence="EMPPCGSSACR", origin_type="DIGESTION_DERIVED", parent_clusters=["family:Pea: Legumin"], predictions={"ranking": {"rank": 1}},
         parents=[ParentOrigin(protein_id="PRT-0001", accession="A0A9D5BG17", start_in_product=11, end_in_product=21, start_in_precursor=37, end_in_precursor=47, pathway="gastric_to_intestinal",
                               stage="intestinal", is_limit_product=True)])
-    FoodBoundaryWriter(run_dir).write("s07_food_ranking_decision", [c], run_id="r1")
+    FoodBoundaryWriter(run_dir).write("food_ranking_decision", [c], run_id="r1")
     saved = (run_store.read_ranked_peptides(run_dir))[0]
     assert not set(PEPTIDE_DERIVED) & set(saved) and not set(ORIGIN_DERIVED) & set(saved["parents"][0])
     (back,) = load_ranked_candidates(run_dir)

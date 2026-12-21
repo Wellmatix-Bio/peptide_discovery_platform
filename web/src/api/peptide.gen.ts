@@ -45,6 +45,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/food/hydrolysate/inverse-design": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Hydrolysate Inverse Design
+         * @description Find process conditions (and, if allowed, a few single-residue swaps) for which the hydrolysis simulation predicts the target degree of hydrolysis. It runs the hybrid inverse engine
+         *     (CMA-ES on the conditions, greedy swaps only if the conditions alone fall short) around the forward simulation. Read the notes in the response before using a design.
+         */
+        post: operations["run_hydrolysate_inverse_design_api_v1_food_hydrolysate_inverse_design_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/food/library/proteins": {
         parameters: {
             query?: never;
@@ -136,7 +157,7 @@ export interface paths {
          * @description Start a food-peptide run: digestion, generation, screening, gut stability, ranking and a provenance check.
          *
          *     Two input modes. **Upload**: send `fasta` and `food_source`; every record is checked (a record that fails is reported in `rejected`, and a FASTA with no usable record is a 422),
-         *     and each record is compared with the food protein library: a protein that is not in the library is not rejected, it is reported as `not_in_library` and keeps what you supplied.
+         *     and each record is compared with the food protein library: a protein that is not in the library is not rejected, nothing is reported about it and it keeps what you supplied.
          *     **Library**: send `library_proteins` (substrate ids from `GET /api/v1/food/library/proteins`); their family, allergen-source flag and release come from the library.
          *     With DEV_MODE the job runs as a local process on local weights, otherwise as a Vertex AI Custom Job.
          */
@@ -176,8 +197,10 @@ export interface paths {
         };
         /**
          * Get Food Assay Data Summary
-         * @description What the usable measurements of one candidate lot add up to: mean, sample standard deviation, count and pending count per type, unit and set of conditions. A measurement with QC failed is left out,
-         *     and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out; `experiment_id` keeps only the measurements of that experiment.
+         * @description What the usable measurements of one candidate add up to. With `lot_id`: the lot's mean, sample standard deviation, count and pending count per type, unit, set of conditions, basis, analyte, process step and product form.
+         *     Without it (hydrolysate runs): the batch rows, from the lot means: M, the SD between lots, the CV, the pending and failed counts and the confidence (0 lots UNKNOWN, 1 LOW, 2 MEDIUM, 3 or more HIGH within the CV limit, above it LOW with
+         *     a note to repeat). A measurement with QC failed is left out, and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out;
+         *     `experiment_id` keeps only the measurements of that experiment. 422 without `lot_id` for a purified run.
          */
         get: operations["get_food_assay_data_summary_api_v1_jobs_food__job_id__assay_data_summary_get"];
         put?: never;
@@ -241,10 +264,52 @@ export interface paths {
          * Post Food Assay Data
          * @description Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement
          *     is an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the
-         *     model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;
+         *     model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot and type, or whose experiment is stored with another `is_test_data`;
          *     409 for an archived-only run or when the file kept changing while saving.
          */
         post: operations["post_food_assay_data_api_v1_jobs_food__job_id__candidates__peptide_id__assay_data_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/candidates/{peptide_id}/peptide-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Peptide List
+         * @description Record the peptides one LC-MS/MS run observed in a lot of a final hydrolysate (sequence, raw intensity, relative abundance in percent adding up to 100, charge, optional m/z; `digestion_state` none, before or after), in the run's `assay_data.json` next to the
+         *     hydrolysate's experiments. They are observations, kept apart from the simulated composition. 404 when the run is unknown or unfinished or the hydrolysate is not a final one of it; 422 when the body is for another hydrolysate or reuses an id; 409 when the file kept changing while saving.
+         */
+        post: operations["post_food_peptide_list_api_v1_jobs_food__job_id__candidates__peptide_id__peptide_lists_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/derived-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Derived Values
+         * @description Values Module E works out for a hydrolysate from its measurements and peptide lists, per lot and then across lots (M, SD between lots, CV, confidence), each with its source measurements and method: the yield chain (`fractionation_applied` says whether it was done; unset, a value entered for it means it was; a skipped step counts as 1), the dry-basis mass-balance closure (null while a stream is missing), marker retention after digestion, the effective concentration in mg/mL (a 4-parameter logistic EC50 from 5 or more
+         *     concentrations with viability at least 80 % and passing controls, else the minimum effective concentration at alpha 0.05, never averaged together) and the peptide-list cosine similarity between lots. Real and test data are separate rows. 404 for a hydrolysate that is not a final one of a hydrolysate run.
+         */
+        get: operations["get_food_derived_values_api_v1_jobs_food__job_id__derived_values_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -311,6 +376,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/food/{job_id}/hydrolysate-dossiers.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Hydrolysate Dossiers Pdf
+         * @description One PDF of the best 25 hydrolysates of a finished hydrolysate run, best first, one page each: the protein, the hydrolysis condition, the degree of hydrolysis after each stage, the predicted endpoints (aggregation, cytotoxicity,
+         *     solubility, bitterness, GLP-1 activity) with how much of the mass the models could not score, and the 10 fragments with the most mass. Everything on a page is a prediction, and the page says so. 404 for an unknown or unfinished run; 409 for
+         *     a run that is not a hydrolysate run.
+         */
+        get: operations["get_food_hydrolysate_dossiers_pdf_api_v1_jobs_food__job_id__hydrolysate_dossiers_pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/hydrolysate-formulation-assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Hydrolysate Formulation Assessment
+         * @description Module F for one lot of a final hydrolysate of a finished hydrolysate run: the formulation matrix, one row per attribute, form (tablet_capsule, powder_sachet, ready_to_drink) and group of measurements, with the dose as the
+         *     main constraint: the serving mass, the effective concentration and potency (Module D), and for tablet/capsule the units per serving from an ASSUMED fill mass, flagged when above the assumed practical maximum. Composition replaces
+         *     purity; stability, digestion survival and content uniformity are read for the marker peptide or potency; hygroscopicity, water activity, turbidity, flowability and compressibility are added; bitterness is marked high and sits
+         *     beside the degree of hydrolysis. Confidence follows Module D: HIGH needs 3 or more lots within the spread limit (CV 0.25), MEDIUM 2 lots, LOW 1. A row with no measurement is UNKNOWN with the test it needs. Nothing is stored.
+         *     404 for a hydrolysate that is not a final one of the run.
+         */
+        post: operations["post_food_hydrolysate_formulation_assessment_api_v1_jobs_food__job_id__hydrolysate_formulation_assessment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/hydrolysate-production-assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Food Hydrolysate Production Assessment
+         * @description Module D for one lot of a final hydrolysate of a finished hydrolysate run, all on dry solids: the measured DH beside the simulated one, the yield chain (soluble fraction, fractionation recovery, drying recovery) and its mass-balance
+         *     closure, the composition, the potency (marker peptide or GLP-1 effective concentration), the materials cost (protein and enzyme only) per g and per effective dose, the variability across batches and the LC-MS/MS fingerprint
+         *     similarity. A figure is null when a measurement it needs is missing. 404 for a hydrolysate that is not a final one of the run; 422 for an experiment without measurements of the lot or a price for an enzyme the pathway does not use.
+         */
+        post: operations["post_food_hydrolysate_production_assessment_api_v1_jobs_food__job_id__hydrolysate_production_assessment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/hydrolysates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Job Hydrolysates
+         * @description The final hydrolysates of a finished hydrolysate run, best first, each with its protein, condition, cheap-filter scores, endpoint aggregation and ranking. Empty until the job has succeeded; 409 for a purified-peptide run.
+         */
+        get: operations["get_food_job_hydrolysates_api_v1_jobs_food__job_id__hydrolysates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/hydrolysates/{hydrolysate_id}/composition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Job Hydrolysate Composition
+         * @description The simulated composition of one final hydrolysate: the DH after each stage, the cleavage probability summary and the `limit` fragments with the most mass.
+         */
+        get: operations["get_food_job_hydrolysate_composition_api_v1_jobs_food__job_id__hydrolysates__hydrolysate_id__composition_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/peptide-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Peptide Lists
+         * @description The saved peptide lists of the run, optionally of one hydrolysate and one lot.
+         */
+        get: operations["get_food_peptide_lists_api_v1_jobs_food__job_id__peptide_lists_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/food/{job_id}/production-assessment": {
         parameters: {
             query?: never;
@@ -343,6 +536,28 @@ export interface paths {
          * @description The proteins a food run used, as saved: identity, food source, the library's record where the sequence matched it, the cluster once the worker has assigned it, and the supplier fields. Available as soon as the run is accepted.
          */
         get: operations["get_food_run_proteins_api_v1_jobs_food__job_id__proteins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/food/{job_id}/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Food Reconciliation
+         * @description Measured against predicted for a hydrolysate (real data only, QC not failed). The degree of hydrolysis shows the measured value (M across lots) beside the simulated one, with the error (measured minus predicted), the relative error (|measured minus predicted| / measured) and
+         *     a flag above 0.25 that flags the prediction method only. Each peptide list of a lot is compared with the simulated composition: every peptide is confirmed (predicted and observed), not observed (predicted only) or unexpected (observed only), and the explained share is the observed abundance that
+         *     was predicted. Nothing here changes a rank, a prediction or an evidence class. 404 for a hydrolysate that is not a final one of a hydrolysate run.
+         */
+        get: operations["get_food_reconciliation_api_v1_jobs_food__job_id__reconciliation_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1032,6 +1247,11 @@ export interface components {
              * @example STC-1
              */
             cell_model?: string | null;
+            /**
+             * Dpp4 Inhibitor
+             * @description Whether a DPP-4 inhibitor was in the assay: it keeps active GLP-1 from being cut.
+             */
+            dpp4_inhibitor?: boolean | null;
             /** Glp1 Form */
             glp1_form?: ("active" | "total") | null;
             /**
@@ -1052,6 +1272,111 @@ export interface components {
             /** Candidate Id */
             candidate_id: string;
             experiment: components["schemas"]["Experiment"];
+        };
+        /**
+         * BatchMetric
+         * @description One quantity across the independent batches (lots) of the hydrolysate.
+         */
+        BatchMetric: {
+            /**
+             * Cv
+             * @description SD / mean.
+             */
+            cv: number | null;
+            /** Cv Within Limit */
+            cv_within_limit: boolean | null;
+            /** Mean */
+            mean: number | null;
+            /** N Batches */
+            n_batches: number;
+            /** Sd */
+            sd: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_reproducible_repeat_batches_needed" | "preliminary" | "reproducible" | "not_reproducible_cv_above_limit";
+            /**
+             * Values
+             * @description By lot id; lots without the figure are left out.
+             */
+            values: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * BatchSummary
+         * @description One group of measurements of a hydrolysate across its lots: the lots' means (replicates to lot), then their mean M, the SD between lots and the CV. Real and test data are never in one row.
+         */
+        BatchSummary: {
+            /** Analyte */
+            analyte: string | null;
+            /** Basis */
+            basis: string | null;
+            /** Candidate Id */
+            candidate_id: string;
+            conditions: components["schemas"]["Conditions"];
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "UNKNOWN" | "LOW" | "MEDIUM" | "HIGH";
+            /**
+             * Cv
+             * @description sd_between / M.
+             */
+            cv: number | null;
+            /** Excluded Failed Count */
+            excluded_failed_count: number;
+            /** Lot Count */
+            lot_count: number;
+            /**
+             * Mean
+             * @description M: the mean of the lot means.
+             */
+            mean: number;
+            /** Measurement Ids */
+            measurement_ids: string[];
+            /** Note */
+            note?: string | null;
+            /** Pending Count */
+            pending_count: number;
+            /** Per Lot */
+            per_lot: {
+                [key: string]: components["schemas"]["LotFigure"];
+            };
+            /** Process Step */
+            process_step: string | null;
+            /** Product Form */
+            product_form: ("tablet_capsule" | "powder_sachet" | "ready_to_drink") | null;
+            /**
+             * Sd Between
+             * @description SD of the lot means; None for one lot.
+             */
+            sd_between: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "measured" | "pending_qc" | "flagged";
+            /** Test Data */
+            test_data: boolean;
+            /** Total N */
+            total_n: number;
+            type: components["schemas"]["MeasurementType"];
+            /** Unit */
+            unit: string;
+        };
+        /** BatchVariability */
+        BatchVariability: {
+            /** Cv Limit */
+            cv_limit: number;
+            degree_of_hydrolysis_percent: components["schemas"]["BatchMetric"];
+            /** Min Batches */
+            min_batches: number;
+            overall_yield_g_per_g: components["schemas"]["BatchMetric"];
+            /** @description The potency specification's value. */
+            potency: components["schemas"]["BatchMetric"];
         };
         /** BriefFields */
         BriefFields: {
@@ -1167,6 +1492,19 @@ export interface components {
             /** Min */
             min: number;
         };
+        /** Composition */
+        Composition: {
+            /** @description Of the dry solids. */
+            added_salt: components["schemas"]["EstimableInput"];
+            /** @description Of the dry solids. */
+            ash: components["schemas"]["MeasuredInput"];
+            /** @description Of the ingredient as it is. */
+            moisture: components["schemas"]["MeasuredInput"];
+            /** @description Of the dry solids. */
+            protein_content: components["schemas"]["MeasuredInput"];
+            /** @description Of the dry solids; the enzyme is itself a protein. */
+            residual_enzyme: components["schemas"]["EstimableInput"];
+        };
         /**
          * Conditions
          * @description Test setup. Same candidate, lot, type and conditions means replicates.
@@ -1186,6 +1524,8 @@ export interface components {
             };
             /** Ph */
             ph?: number | null;
+            /** Relative Humidity Pct */
+            relative_humidity_pct?: number | null;
             /** Temperature C */
             temperature_c?: number | null;
             /**
@@ -1205,7 +1545,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "vehicle" | "positive" | "negative";
+            role: "vehicle" | "positive" | "negative" | "enzyme_blank" | "undigested_protein";
             /** Unit */
             unit: string;
             /** Value */
@@ -1575,6 +1915,108 @@ export interface components {
             /** Result Path */
             result_path: string;
         };
+        /** DegreeOfHydrolysis */
+        DegreeOfHydrolysis: {
+            /**
+             * Error Points
+             * @description Measured minus predicted, in percentage points.
+             */
+            error_points?: number | null;
+            /** Gap Threshold */
+            gap_threshold: number;
+            /**
+             * Gap Threshold Status
+             * @default default, review
+             */
+            gap_threshold_status: string;
+            /** @description OPA or pH-stat, % of the peptide bonds cut. */
+            measured_percent: components["schemas"]["MeasuredInput"];
+            /** Predicted Basis */
+            predicted_basis: "PREDICTED" | null;
+            /**
+             * Predicted Percent
+             * @description The simulation's DH of this hydrolysate, shown beside the measurement and never combined with it.
+             */
+            predicted_percent: number | null;
+            /**
+             * Prediction Flag
+             * @description "prediction differs from measurement" when the relative error is above the gap threshold. It concerns the prediction method only and never changes the measured value, a rank or an evidence class.
+             */
+            prediction_flag?: string | null;
+            /**
+             * Relative Error
+             * @description |measured - predicted| / measured; none for a measured 0.
+             */
+            relative_error?: number | null;
+        };
+        /** DerivedValue */
+        DerivedValue: {
+            /** Candidate Id */
+            candidate_id: string;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "UNKNOWN" | "LOW" | "MEDIUM" | "HIGH";
+            /** Cv */
+            cv: number | null;
+            /**
+             * Fits
+             * @description effective_concentration, by lot.
+             */
+            fits?: {
+                [key: string]: components["schemas"]["EcFit"];
+            };
+            /**
+             * Label
+             * @description The weakest label of its inputs.
+             * @enum {string}
+             */
+            label: "MEASURED" | "OBSERVED";
+            /** Lot Count */
+            lot_count: number;
+            /**
+             * Mean
+             * @description M: the mean of the lot values (fingerprint_similarity: the mean of the pairs).
+             */
+            mean: number | null;
+            /** Method */
+            method: string;
+            /**
+             * Minimum
+             * @description fingerprint_similarity: the lowest pair.
+             */
+            minimum?: number | null;
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "yield_chain" | "mass_balance_closure" | "marker_retention" | "effective_concentration" | "fingerprint_similarity";
+            /** Notes */
+            notes?: string[];
+            /** Per Lot */
+            per_lot: {
+                [key: string]: number | null;
+            };
+            /** Sd Between */
+            sd_between: number | null;
+            /**
+             * Source Ids
+             * @description By lot: the measurements the value came from.
+             */
+            source_ids?: {
+                [key: string]: string[];
+            };
+            /** Test Data */
+            test_data: boolean;
+            /** Unit */
+            unit: string;
+            /**
+             * Variant
+             * @description marker_retention: the marker. effective_concentration: EC50 or minimum_effective_concentration (never averaged together). fingerprint_similarity: the digestion state.
+             */
+            variant: string | null;
+        };
         /** DigestionCleavageMap */
         DigestionCleavageMap: {
             /** Length */
@@ -1722,6 +2164,13 @@ export interface components {
              * @description With job_id: digest only these proteins of the run (ids from GET /api/v1/jobs/food/{job_id}/proteins); all of them when omitted.
              */
             protein_ids?: string[] | null;
+            /**
+             * Workspace
+             * @description The dashboard making the request; echoed in the response. The digestion is the same for both values.
+             * @default purified_peptide
+             * @enum {string}
+             */
+            workspace: "hydrolysate" | "purified_peptide";
         };
         /** DigestionResponse */
         DigestionResponse: {
@@ -1765,6 +2214,11 @@ export interface components {
              * @description True when more peptides exist than this page returns.
              */
             truncated: boolean;
+            /**
+             * Workspace
+             * @enum {string}
+             */
+            workspace: "hydrolysate" | "purified_peptide";
         };
         /** DigestionSettingsResponse */
         DigestionSettingsResponse: {
@@ -1822,6 +2276,94 @@ export interface components {
             s09_synthesis_cmc: components["schemas"]["Stage9Request"];
         };
         /**
+         * EcFit
+         * @description How one lot's effective concentration was found.
+         */
+        EcFit: {
+            /**
+             * Alpha
+             * @description Minimum effective concentration only.
+             */
+            alpha?: number | null;
+            /**
+             * Derivation
+             * @enum {string}
+             */
+            derivation: "EC50" | "minimum_effective_concentration";
+            /** Ec50 In Tested Range */
+            ec50_in_tested_range?: boolean | null;
+            /** N Concentrations */
+            n_concentrations: number;
+            /**
+             * R Squared
+             * @description EC50 only: fit quality.
+             */
+            r_squared?: number | null;
+        };
+        /** EffectiveConcentration */
+        EffectiveConcentration: {
+            /**
+             * Derivation
+             * @description How it was found: a 4-parameter logistic EC50 needs 5 or more concentrations, else the minimum effective concentration.
+             */
+            derivation: ("EC50" | "minimum_effective_concentration") | null;
+            fit?: components["schemas"]["EcFit"] | null;
+            /** @description mg of hydrolysate per mL in the GLP-1 assay, worked out by Module E from the lot's GLP-1 series (n: the readings behind it). */
+            measured: components["schemas"]["MeasuredInput"];
+            /** Method */
+            method?: string | null;
+            /**
+             * Source Ids
+             * @description The GLP-1 measurements it came from.
+             */
+            source_ids?: string[];
+            /**
+             * Why Not
+             * @description Why there is no value, when there is a series but no value.
+             */
+            why_not?: string | null;
+        };
+        /** EnzymeCost */
+        EnzymeCost: {
+            cost: components["schemas"]["Figure"];
+            /**
+             * Derivation
+             * @description How the enzyme mass was worked out: the enzyme-to-substrate ratio of the condition times the substrate protein mass.
+             */
+            derivation: string;
+            /** Enzyme */
+            enzyme: string;
+            mass_g: components["schemas"]["Figure"];
+        };
+        /**
+         * EstimableInput
+         * @description A composition figure: measured, or an estimate the request gave until it is measured.
+         */
+        EstimableInput: {
+            /**
+             * Basis
+             * @description MEASURED when n is at least 1, ASSUMED for the request's estimate (n is 0), else None.
+             */
+            basis: ("MEASURED" | "ASSUMED") | null;
+            /** @description The test conditions of the group that was averaged. */
+            conditions: components["schemas"]["Conditions"] | null;
+            /**
+             * Mean
+             * @description None when no measurement qualifies.
+             */
+            mean: number | null;
+            /**
+             * N
+             * @description Measurements averaged.
+             */
+            n: number;
+            /**
+             * Sd
+             * @description Sample SD; None for fewer than two measurements.
+             */
+            sd: number | null;
+        };
+        /**
          * Experiment
          * @description One run. Protocol, controls and similar are entered once here.
          */
@@ -1840,7 +2382,7 @@ export interface components {
              * @default other
              * @enum {string}
              */
-            kind: "glp1_assay" | "hplc" | "lcms" | "solubility_test" | "stability_test" | "digestion_run" | "other";
+            kind: "glp1_assay" | "hplc" | "lcms" | "solubility_test" | "stability_test" | "digestion_run" | "hydrolysis_run" | "proximate" | "other";
             /** Measurements */
             measurements: components["schemas"]["Measurement"][];
             /** Notes */
@@ -1865,9 +2407,32 @@ export interface components {
          */
         Figure: {
             /** Basis */
-            basis: ("THEORETICAL" | "MEASURED") | null;
+            basis: ("THEORETICAL" | "MEASURED" | "ASSUMED" | "PREDICTED") | null;
             /** Value */
             value: number | null;
+        };
+        /**
+         * FingerprintSummary
+         * @description The lots' peptide lists as made (digestion_state none or before), compared by cosine similarity.
+         */
+        FingerprintSummary: {
+            /**
+             * Basis
+             * @default OBSERVED
+             * @constant
+             */
+            basis: "OBSERVED";
+            /** Lots */
+            lots: components["schemas"]["LotFingerprint"][];
+            /** Mean Cosine */
+            mean_cosine?: number | null;
+            /**
+             * Min Cosine
+             * @description Lowest pair; needs 2 or more lots.
+             */
+            min_cosine?: number | null;
+            /** Similarity */
+            similarity: components["schemas"]["PairSimilarity"][];
         };
         /** FoodAssayDataResponse */
         FoodAssayDataResponse: {
@@ -1909,6 +2474,11 @@ export interface components {
         };
         /** FoodAssaySummaryResponse */
         FoodAssaySummaryResponse: {
+            /**
+             * Batches
+             * @description Without a lot (hydrolysate runs): the same groups across all lots of the hydrolysate: the lot means, their mean M, the SD between lots, the CV and the confidence.
+             */
+            batches?: components["schemas"]["BatchSummary"][];
             /** Candidate Id */
             candidate_id: string;
             /** Include Test Data */
@@ -1916,10 +2486,10 @@ export interface components {
             /** Job Id */
             job_id: string;
             /** Lot Id */
-            lot_id: string;
+            lot_id: string | null;
             /**
              * Rows
-             * @description One row per type, unit, set of conditions and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).
+             * @description With a lot: one row per type, unit, set of conditions, basis, analyte, process step, product form and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).
              */
             rows?: components["schemas"]["MeasurementSummary"][];
         };
@@ -1930,6 +2500,11 @@ export interface components {
              * @description Upload mode: whether the food source is a known allergen source, for proteins the library does not match; null when not established.
              */
             allergen_source?: boolean | null;
+            /**
+             * Conditions
+             * @description Hydrolysate workspace: the hydrolysis conditions every protein is hydrolysed under (see HydrolysisCondition); each protein under each condition is one candidate. Required with workspace `hydrolysate`, refused with `purified_peptide`.
+             */
+            conditions?: components["schemas"]["HydrolysisCondition"][] | null;
             /**
              * Fasta
              * @description Upload mode: the proteins as FASTA text. A record with no sequence, a residue outside the 20 standard ones or a header range that does not fit its sequence is dropped, and so is a later record with a sequence already seen (see `rejected`). Each kept protein gets an id (PRT-0001, PRT-0002, ...) and is compared with the library by its sequence: an exact match fills the library's family, allergen flag, version and the rest of its record; a protein that is not in the library is kept with those fields empty.
@@ -1955,6 +2530,13 @@ export interface components {
              * @description Caller's name for the run.
              */
             request_id: string;
+            /**
+             * Workspace
+             * @description The dashboard making the request. It decides the pipeline: `purified_peptide` digests the proteins into peptides, `hydrolysate` hydrolyses them under `conditions`. A request_id reused with another workspace is refused (409).
+             * @default purified_peptide
+             * @enum {string}
+             */
+            workspace: "hydrolysate" | "purified_peptide";
         };
         /** FoodCreateResponse */
         FoodCreateResponse: {
@@ -1963,6 +2545,11 @@ export interface components {
              * @description Proteins that enter the run.
              */
             accepted: number;
+            /**
+             * Condition Ids
+             * @description Hydrolysate workspace: the id of each condition of the request, in order; a result names its condition by this id. Empty for purified peptides.
+             */
+            condition_ids?: string[];
             /**
              * Input Mode
              * @default upload
@@ -1980,6 +2567,21 @@ export interface components {
             request_id: string;
             /** Result Path */
             result_path: string;
+            /**
+             * Workspace
+             * @default purified_peptide
+             * @enum {string}
+             */
+            workspace: "hydrolysate" | "purified_peptide";
+        };
+        /** FoodDerivedResponse */
+        FoodDerivedResponse: {
+            /** Candidate Id */
+            candidate_id: string;
+            /** Derived */
+            derived: components["schemas"]["DerivedValue"][];
+            /** Job Id */
+            job_id: string;
         };
         /** FoodDossier */
         FoodDossier: {
@@ -2181,6 +2783,20 @@ export interface components {
             shortlist?: components["schemas"]["FoodRankedPeptide"][];
             /** Status */
             status: string;
+        };
+        /** FoodPeptideListSaved */
+        FoodPeptideListSaved: {
+            peptide_list: components["schemas"]["PeptideList"];
+        };
+        /** FoodPeptideListsResponse */
+        FoodPeptideListsResponse: {
+            /** Job Id */
+            job_id: string;
+            /**
+             * Peptide Lists
+             * @description In the order saved.
+             */
+            peptide_lists?: components["schemas"]["PeptideList"][];
         };
         /**
          * FoodProteinEdit
@@ -2525,6 +3141,476 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HydrolysateCompositionResponse */
+        HydrolysateCompositionResponse: {
+            /**
+             * Cleavage Probability Mean
+             * @description Mean of the simulated cleavage probability over every peptide bond.
+             */
+            cleavage_probability_mean: number;
+            /** Degree Of Hydrolysis */
+            degree_of_hydrolysis: number;
+            /**
+             * Fragments
+             * @description The `limit` fragments with the most mass.
+             */
+            fragments: components["schemas"]["HydrolysateFragment"][];
+            /** Id */
+            id: string;
+            /** N Bonds */
+            n_bonds: number;
+            /** N Fragments */
+            n_fragments: number;
+            /**
+             * Stage Dh
+             * @description Degree of hydrolysis after each stage (fraction); the last is the final DH.
+             */
+            stage_dh: number[];
+        };
+        /** HydrolysateCost */
+        HydrolysateCost: {
+            enzyme: components["schemas"]["Figure"];
+            enzyme_mass_g: components["schemas"]["Figure"];
+            /** Enzymes */
+            enzymes: components["schemas"]["EnzymeCost"][];
+            /** @description Cost per g of dry ingredient x serving mass. */
+            per_effective_dose: components["schemas"]["Figure"];
+            per_g_dry_ingredient: components["schemas"]["Figure"];
+            protein: components["schemas"]["Figure"];
+            /** Scope */
+            scope: string;
+            total: components["schemas"]["Figure"];
+        };
+        /**
+         * HydrolysateFormulationRequest
+         * @description Input of Module F for a hydrolysate lot.
+         */
+        HydrolysateFormulationRequest: {
+            /**
+             * Added Salt Estimate
+             * @description ASSUMED, as in Module D.
+             */
+            added_salt_estimate?: number | null;
+            /**
+             * Candidate Id
+             * @description The hydrolysate: `<protein id>@<condition id>`, the id Module D takes.
+             */
+            candidate_id: string;
+            /**
+             * Dissolving Volume Ml
+             * @description Volume the serving is dissolved in, mL (Module D's).
+             */
+            dissolving_volume_ml?: number | null;
+            /**
+             * Fill Mass Mg
+             * @description ASSUMED mass of one capsule fill or one tablet, mg, until the real capsule size or tablet design is known.
+             */
+            fill_mass_mg?: number | null;
+            /**
+             * Lot Id
+             * @description The lot (batch) whose measurements fill the matrix; the lot Module D takes.
+             */
+            lot_id: string;
+            /**
+             * Marker Peptide
+             * @description As in Module D: required with `marker_peptide`, refused with `glp1_activity`.
+             */
+            marker_peptide?: string | null;
+            /**
+             * Max Units Per Serving
+             * @description ASSUMED most capsules or tablets a serving can practically take. Above it the units-per-serving row is flagged.
+             */
+            max_units_per_serving?: number | null;
+            /**
+             * Potency Spec
+             * @description What standardizes the ingredient, as in Module D.
+             * @enum {string}
+             */
+            potency_spec: "marker_peptide" | "glp1_activity";
+            /**
+             * Residual Enzyme Estimate
+             * @description ASSUMED, as in Module D.
+             */
+            residual_enzyme_estimate?: number | null;
+            /**
+             * Serving Mass G
+             * @description Serving mass of the ingredient, g (Module D's).
+             */
+            serving_mass_g?: number | null;
+            /**
+             * Test Data
+             * @description The data set read: false, the real measurements; true, only the TEST DATA ones. The two are never mixed; a TEST DATA matrix is badged as such.
+             * @default false
+             */
+            test_data: boolean;
+            /**
+             * Tests Needed
+             * @description Optional text for the 'test needed' of rows that have no measurement type and are not derived, by item: process, reconstitution, precipitation, swallowability, odor, shelf_life. They stay UNKNOWN.
+             */
+            tests_needed?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** HydrolysateFormulationResult */
+        HydrolysateFormulationResult: {
+            /** Candidate Id */
+            candidate_id: string;
+            /**
+             * Context
+             * @description A line of context under an item, by item: the degree of hydrolysis under bitterness.
+             */
+            context?: {
+                [key: string]: string;
+            };
+            /** Forms */
+            forms: string[];
+            /** Lot Id */
+            lot_id: string;
+            /** Notes */
+            notes?: string[];
+            /** Protein Id */
+            protein_id: string;
+            /** Rows */
+            rows: components["schemas"]["HydrolysateMatrixRow"][];
+            /** Test Data */
+            test_data: boolean;
+        };
+        /** HydrolysateFragment */
+        HydrolysateFragment: {
+            /**
+             * Copies
+             * @description Expected copies per parent molecule.
+             */
+            copies: number;
+            /** Length */
+            length: number;
+            /**
+             * Mass Fraction
+             * @description Share of the hydrolysate's mass, 0 to 1.
+             */
+            mass_fraction: number;
+            /** Molecular Weight */
+            molecular_weight: number;
+            /** Sequence */
+            sequence: string;
+        };
+        /**
+         * HydrolysateMatrixRow
+         * @description A matrix row. `source` adds DERIVED (worked out from other figures or from observations) and ASSUMED (an assumption of the request).
+         */
+        HydrolysateMatrixRow: {
+            /** Attribute */
+            attribute: string;
+            /**
+             * Basis
+             * @description Dry solids or as is, for a mass-based value.
+             */
+            basis?: ("dry" | "as_is") | null;
+            conditions?: components["schemas"]["Conditions"] | null;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /**
+             * Derived
+             * @description True for a value worked out from other figures; `source` is then the weakest label of those.
+             * @default false
+             */
+            derived: boolean;
+            /**
+             * Emphasis
+             * @description High for bitterness.
+             */
+            emphasis?: "high" | null;
+            /**
+             * Flag
+             * @description Why the row is a problem, for example too many units per serving.
+             */
+            flag?: string | null;
+            /**
+             * Form
+             * @enum {string}
+             */
+            form: "tablet_capsule" | "powder_sachet" | "ready_to_drink";
+            /**
+             * Is Test Data
+             * @description True: TEST DATA, not real experimental evidence.
+             * @default false
+             */
+            is_test_data: boolean;
+            /**
+             * Item
+             * @description The measurement type, or one of the items without a type.
+             */
+            item: string;
+            measurement_type: components["schemas"]["MeasurementType"] | null;
+            /**
+             * N
+             * @description Measurements (replicates) averaged.
+             * @default 0
+             */
+            n: number;
+            /**
+             * N Lots
+             * @description Lots of the candidate with the same group; the confidence compares their means.
+             * @default 0
+             */
+            n_lots: number;
+            /**
+             * N Pending
+             * @description Of those, the ones whose QC is still pending.
+             * @default 0
+             */
+            n_pending: number;
+            /** Note */
+            note?: string | null;
+            /**
+             * Owner
+             * @description Who runs the test: free text, empty until assigned.
+             */
+            owner?: string | null;
+            /**
+             * Predicted Value
+             * @description What the simulation or a model predicts for this row, when it predicts one.
+             */
+            predicted_value?: number | null;
+            /**
+             * Product Form
+             * @description The form the measurements were made for; None: a property of the peptide itself, counted for every form of the item.
+             */
+            product_form?: ("tablet_capsule" | "powder_sachet" | "ready_to_drink") | null;
+            /**
+             * Reason
+             * @description Why the value is UNKNOWN, when an input of it is missing.
+             */
+            reason?: string | null;
+            /**
+             * Sd
+             * @description Sample SD; None for a single measurement.
+             */
+            sd?: number | null;
+            /**
+             * Source
+             * @description The weakest label among the inputs of the value (MEASURED, ASSUMED, PREDICTED, UNKNOWN), also for a value worked out from others.
+             * @enum {string}
+             */
+            source: "MEASURED" | "ASSUMED" | "PREDICTED" | "UNKNOWN";
+            /**
+             * Source Ids
+             * @description The measurement IDs behind the value.
+             */
+            source_ids?: string[];
+            /**
+             * Spread
+             * @description SD / mean; None for a single measurement.
+             */
+            spread?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_started" | "pending_qc" | "measured" | "flagged" | "assumed";
+            /**
+             * Test Needed
+             * @description The measurement type still to run, the text the caller gave, or 'repeat the measurement' for a flagged row.
+             */
+            test_needed?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /**
+             * Value
+             * @description Mean of the group's measurements.
+             */
+            value?: number | null;
+            /**
+             * Variant
+             * @description The marker peptide of a marker row, or how an effective concentration was derived.
+             */
+            variant?: string | null;
+        };
+        /**
+         * HydrolysateProductionRequest
+         * @description One final hydrolysate of a hydrolysate run (`<protein id>@<condition id>`) and the lot whose measurements are used.
+         */
+        HydrolysateProductionRequest: {
+            /**
+             * Added Salt Estimate
+             * @description ASSUMED added salt (pH adjustment), fraction of the dry solids; used when no measurement exists.
+             */
+            added_salt_estimate?: number | null;
+            /**
+             * Available Mass Mg
+             * @description Dry mass of the substrate protein, mg.
+             */
+            available_mass_mg?: number | null;
+            /**
+             * Candidate Id
+             * @description The hydrolysate: `<protein id>@<condition id>` from GET .../hydrolysates.
+             */
+            candidate_id: string;
+            /**
+             * Dissolving Volume Ml
+             * @description Volume the serving is dissolved in, mL; shows the resulting mg/mL next to the effective concentration.
+             */
+            dissolving_volume_ml?: number | null;
+            /**
+             * Enzyme Prices Per G
+             * @description Price per g of each enzyme of the condition's pathway (pepsin, trypsin, chymotrypsin), by name; an enzyme without a price makes the enzyme cost unknown.
+             */
+            enzyme_prices_per_g?: {
+                [key: string]: number;
+            };
+            /**
+             * Experiment Id
+             * @description The experiment whose test conditions pick the measurements. None: every experiment of the lot.
+             */
+            experiment_id?: string | null;
+            /**
+             * Fractionation Applied
+             * @description Whether the soluble hydrolysate was size-fractionated. False: the step is not applied and counts as 1. True: its recovery and retentate mass must be measured, and the yield chain stays UNKNOWN until they are; a missing value is never read as a skipped step.
+             * @default false
+             */
+            fractionation_applied: boolean;
+            /**
+             * Lot Id
+             * @description The batch assessed. A batch is one independent production run; replicate measurements of a lot are not batches.
+             */
+            lot_id: string;
+            /**
+             * Marker Peptide
+             * @description The marker peptide's sequence, chosen per request; required with `marker_peptide`, refused otherwise. It must have been observed by LC-MS/MS in the lot. It is a consistency marker for QC, not the active constituent.
+             */
+            marker_peptide?: string | null;
+            /**
+             * Potency Spec
+             * @description What standardizes the ingredient: `marker_peptide` (mg per g of hydrolysate by LC-MS/MS) or `glp1_activity` (from the effective concentration in the GLP-1 assay).
+             * @enum {string}
+             */
+            potency_spec: "marker_peptide" | "glp1_activity";
+            /** Protein Price Per G */
+            protein_price_per_g?: number | null;
+            /**
+             * Residual Enzyme Estimate
+             * @description ASSUMED residual enzyme, fraction of the dry solids; used when no measurement exists.
+             */
+            residual_enzyme_estimate?: number | null;
+            /**
+             * Serving Mass G
+             * @description Serving mass of the ingredient, g.
+             */
+            serving_mass_g?: number | null;
+            /**
+             * Test Data
+             * @description The data set read: false, the real measurements; true, only the TEST DATA ones. The two are never mixed, and every figure of a TEST DATA assessment is badged as such.
+             * @default false
+             */
+            test_data: boolean;
+        };
+        /** HydrolysateProductionResult */
+        HydrolysateProductionResult: {
+            batches: components["schemas"]["BatchVariability"];
+            composition: components["schemas"]["Composition"];
+            cost: components["schemas"]["HydrolysateCost"];
+            degree_of_hydrolysis: components["schemas"]["DegreeOfHydrolysis"];
+            fingerprint: components["schemas"]["FingerprintSummary"];
+            mass_balance: components["schemas"]["MassBalance"];
+            /** Notes */
+            notes?: string[];
+            potency: components["schemas"]["Potency"];
+            request: components["schemas"]["HydrolysateProductionRequest"];
+            serving: components["schemas"]["Serving"];
+            yield_chain: components["schemas"]["YieldChain"];
+        };
+        /** HydrolysateResult */
+        HydrolysateResult: {
+            /**
+             * Cheap Filters
+             * @description Per rule: score, share, dropped; and the Pareto dominators and front among the recipes that passed.
+             */
+            cheap_filters: {
+                [key: string]: unknown;
+            };
+            /**
+             * Condition
+             * @description The hydrolysis condition the protein was run under.
+             */
+            condition: {
+                [key: string]: unknown;
+            };
+            /** Condition Id */
+            condition_id: string;
+            /**
+             * Endpoints
+             * @description The endpoint aggregation: mass percentages with alerts and coverage, and the GLP-1 summary.
+             */
+            endpoints: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * @description `<protein id>@<condition id>`.
+             */
+            id: string;
+            /**
+             * Protein
+             * @description protein_id, accession, name, food_source, allergen_source, length.
+             */
+            protein: {
+                [key: string]: unknown;
+            };
+            /** Rank */
+            rank: number;
+            /**
+             * Ranking
+             * @description rank, dominators, front, and the objective values the Pareto ranking compared (higher is better).
+             */
+            ranking: {
+                [key: string]: unknown;
+            };
+        };
+        /** HydrolysateResultsResponse */
+        HydrolysateResultsResponse: {
+            /**
+             * Hydrolysates
+             * @description The final hydrolysates, best first. Empty until the job has succeeded.
+             */
+            hydrolysates?: components["schemas"]["HydrolysateResult"][];
+            /** Job Id */
+            job_id: string;
+            /** N Final */
+            n_final?: number | null;
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+        };
+        /** HydrolysisCondition */
+        HydrolysisCondition: {
+            /**
+             * Enzyme Ratio Pct
+             * @description Enzyme to protein mass ratio (% w/w), given to each enzyme of every stage.
+             */
+            enzyme_ratio_pct: number;
+            /**
+             * Pathway
+             * @enum {string}
+             */
+            pathway: "pepsin_only" | "trypsin_only" | "chymotrypsin_only" | "intestinal" | "gastric_to_intestinal";
+            /** Protein Concentration G Per L */
+            protein_concentration_g_per_l: number;
+            /**
+             * Stages
+             * @description One entry per stage of the pathway, in order.
+             */
+            stages: components["schemas"]["StageConditions"][];
+            /**
+             * Termination
+             * @description How the reaction is stopped. Recorded with the condition; the simulation does not use it.
+             * @default
+             */
+            termination: string;
+        };
         /** ImmunoCreateRequest */
         ImmunoCreateRequest: {
             /**
@@ -2642,6 +3728,136 @@ export interface components {
             /** Sequence */
             sequence: string;
         };
+        /** InverseDesignBounds */
+        InverseDesignBounds: {
+            /** Enzyme Ratio Pct */
+            enzyme_ratio_pct: [
+                number,
+                number
+            ];
+            /** Ph */
+            ph: [
+                number,
+                number
+            ];
+            /** Temperature C */
+            temperature_c: [
+                number,
+                number
+            ];
+            /** Time Min */
+            time_min: [
+                number,
+                number
+            ];
+        };
+        /** InverseDesignEdit */
+        InverseDesignEdit: {
+            /** From Residue */
+            from_residue: string;
+            /**
+             * Position
+             * @description 1-based position in the submitted sequence.
+             */
+            position: number;
+            /** To Residue */
+            to_residue: string;
+        };
+        /** InverseDesignRequest */
+        InverseDesignRequest: {
+            /**
+             * Max Edits
+             * @description How many single-residue swaps the design may use. Swaps are tried only when the conditions alone cannot reach the target; they rarely add more than a few percentage points and cost many more forward-model calls.
+             * @default 0
+             */
+            max_edits: number;
+            /**
+             * Pathway
+             * @description The digestion pathway, as in a hydrolysis condition.
+             * @enum {string}
+             */
+            pathway: "pepsin_only" | "trypsin_only" | "chymotrypsin_only" | "intestinal" | "gastric_to_intestinal";
+            /**
+             * Seed
+             * @description The search is deterministic for a seed; another seed can give another, equally good design. 0 is not allowed: the search library reads it as "pick a random seed".
+             * @default 1
+             */
+            seed: number;
+            /**
+             * Sequence
+             * @description The protein to hydrolyse: one chain of the 20 standard amino acids.
+             */
+            sequence: string;
+            /**
+             * Target Dh Pct
+             * @description The degree of hydrolysis to reach (%). A design is a hit when the predicted value is within 1 percentage point of it.
+             */
+            target_dh_pct: number;
+        };
+        /** InverseDesignResponse */
+        InverseDesignResponse: {
+            /**
+             * Bounds
+             * @description The box the conditions were searched in, per stage. These are working placeholders, not laboratory limits.
+             */
+            bounds: components["schemas"]["InverseDesignBounds"][];
+            /**
+             * Edited Sequence
+             * @description The sequence with the edits applied; null when there are none.
+             */
+            edited_sequence?: string | null;
+            /** Edits */
+            edits: components["schemas"]["InverseDesignEdit"][];
+            /**
+             * Error Pp
+             * @description Distance of the prediction from the target, in percentage points.
+             */
+            error_pp: number;
+            /** Forward Model Calls */
+            forward_model_calls: number;
+            /** Notes */
+            notes: string[];
+            /**
+             * Pathway
+             * @enum {string}
+             */
+            pathway: "pepsin_only" | "trypsin_only" | "chymotrypsin_only" | "intestinal" | "gastric_to_intestinal";
+            /**
+             * Predicted Dh Pct
+             * @description The forward model's prediction for the returned conditions and edits, not a measurement.
+             */
+            predicted_dh_pct: number;
+            /** Seconds */
+            seconds: number;
+            /** Stages */
+            stages: components["schemas"]["InverseDesignStage"][];
+            /**
+             * Status
+             * @description hit: the predicted DH is within 1 percentage point of the target. target_above_reachable: the target is above what the conditions and the allowed swaps reach. not_converged: the search ended short of the target.
+             * @enum {string}
+             */
+            status: "hit" | "target_above_reachable" | "not_converged";
+            /** Success */
+            success: boolean;
+            /** Target Dh Pct */
+            target_dh_pct: number;
+        };
+        /** InverseDesignStage */
+        InverseDesignStage: {
+            /**
+             * Enzyme Ratio Pct
+             * @description Enzyme to protein mass ratio (% w/w) of this stage, for each enzyme of it.
+             */
+            enzyme_ratio_pct: number;
+            /** Enzymes */
+            enzymes: string[];
+            /** Ph */
+            ph: number;
+            /** Temperature C */
+            temperature_c: number;
+            /** Time Min */
+            time_min: number;
+        };
         /** JobResultsResponse */
         JobResultsResponse: {
             /**
@@ -2678,6 +3894,8 @@ export interface components {
             error?: string | null;
             /** Job Id */
             job_id: string;
+            /** Progress */
+            progress?: number | null;
             /**
              * Run State
              * @default submitted
@@ -2688,8 +3906,14 @@ export interface components {
              * @default pending
              */
             stage: string | null;
+            /** Stage Label */
+            stage_label?: string | null;
             /** Status */
             status: string;
+            /** Step */
+            step?: number | null;
+            /** Steps */
+            steps?: number | null;
             /** Vertex State */
             vertex_state: string;
         };
@@ -2767,6 +3991,42 @@ export interface components {
             };
             /** Total */
             total: number;
+        };
+        /** LotFigure */
+        LotFigure: {
+            /** Mean */
+            mean: number;
+            /** N */
+            n: number;
+            /** Sd */
+            sd: number | null;
+        };
+        /** LotFingerprint */
+        LotFingerprint: {
+            /** Lot Id */
+            lot_id: string;
+            /** N Peptides */
+            n_peptides: number;
+            /** N Runs */
+            n_runs: number;
+        };
+        /**
+         * MassBalance
+         * @description Where the input went, in g of dry solids (process_mass): the ingredient plus the mass discarded at each step.
+         */
+        MassBalance: {
+            /** @description (ingredient + pellet + retentate + drying loss) / input; unknown while any stream is, never defaulted to 100. */
+            closure_percent: components["schemas"]["Figure"];
+            /** @description Dry solids lost in drying, not water. */
+            drying_loss_g: components["schemas"]["MeasuredInput"];
+            ingredient_g: components["schemas"]["MeasuredInput"];
+            input_g: components["schemas"]["MeasuredInput"];
+            /** @description Discarded at solubilization. */
+            pellet_g: components["schemas"]["MeasuredInput"];
+            /** @description Discarded at fractionation; 0 (n 0, no basis) when fractionation is not applied. */
+            retentate_g: components["schemas"]["MeasuredInput"];
+            /** @description 100 minus the closure: the loss that shows where the process leaks. */
+            unaccounted_percent: components["schemas"]["Figure"];
         };
         /**
          * MatrixRow
@@ -2894,7 +4154,7 @@ export interface components {
         };
         /**
          * Measurement
-         * @description One measured value of one peptide lot.
+         * @description One measured value of one lot of a candidate: a purified peptide, or a hydrolysate (`candidate_id` is then `<protein>@<condition>`).
          *
          *     Required (typed by a person): candidate_id, lot_id, type, value, unit, method.
          *     Everything else has a default. For glp1_secretion also: conditions.concentration
@@ -2903,7 +4163,17 @@ export interface components {
         Measurement: {
             /** Analysis Version */
             analysis_version?: string | null;
+            /**
+             * Analyte
+             * @description composition: protein, moisture, ash or salt. marker_content: the marker peptide's sequence, a consistency marker for QC, not the active constituent. contaminant_level: the contaminant.
+             */
+            analyte?: string | null;
             assay?: components["schemas"]["AssayContext"] | null;
+            /**
+             * Basis
+             * @description Dry solids or as is. Required for process_mass, composition and marker_content.
+             */
+            basis?: ("dry" | "as_is") | null;
             /**
              * C Terminus
              * @default free
@@ -2912,22 +4182,24 @@ export interface components {
             c_terminus: "free" | "amide";
             /**
              * Candidate Id
+             * @description The peptide, or the hydrolysate `<protein>@<condition>` (enzyme, enzyme-to-substrate ratio, protein concentration, pH, temperature, time, inactivation).
              * @example PEP-001
+             * @example PRT-0001@C-31428458
              */
             candidate_id: string;
             conditions?: components["schemas"]["Conditions"];
             /**
              * Lot Id
-             * @description Synthesized peptide batch tested.
+             * @description One independent production run (hydrolysate) or synthesized peptide batch tested.
              * @example LOT-001
              */
             lot_id: string;
             /**
              * Material Type
              * @default peptide
-             * @constant
+             * @enum {string}
              */
-            material_type: "peptide";
+            material_type: "peptide" | "hydrolysate";
             /** Measurement Id */
             measurement_id?: string;
             /**
@@ -2947,15 +4219,19 @@ export interface components {
             notes?: string | null;
             /**
              * Operator
-             * @default unknown
+             * @description Left empty, it is the experiment's operator.
              */
-            operator: string;
+            operator?: string | null;
             /**
              * Performed At
-             * Format: date-time
-             * @description When the test was done.
+             * @description When the test was done. Left empty, it is the experiment's time.
              */
-            performed_at?: string;
+            performed_at?: string | null;
+            /**
+             * Process Step
+             * @description process_recovery and process_mass: the step of the process the value belongs to.
+             */
+            process_step?: ("input" | "solubilization" | "fractionation" | "drying" | "ingredient") | null;
             /**
              * Product Form
              * @description Product form this value was measured for. Empty = a property of the peptide itself, counts for all forms.
@@ -3007,9 +4283,13 @@ export interface components {
         };
         /**
          * MeasurementSummary
-         * @description What the usable measurements of one candidate lot add up to for one type, unit and set of conditions. Real and test data are never added together.
+         * @description What the usable measurements of one candidate lot add up to for one type, unit, set of conditions, basis, analyte, process step and product form. Real and test data are never added together.
          */
         MeasurementSummary: {
+            /** Analyte */
+            analyte?: string | null;
+            /** Basis */
+            basis?: string | null;
             conditions: components["schemas"]["Conditions"];
             /** Is Test Data */
             is_test_data: boolean;
@@ -3021,6 +4301,8 @@ export interface components {
             n: number;
             /** N Pending */
             n_pending: number;
+            /** Process Step */
+            process_step?: string | null;
             /** Product Form */
             product_form: ("tablet_capsule" | "powder_sachet" | "ready_to_drink") | null;
             /** Sd */
@@ -3033,7 +4315,7 @@ export interface components {
          * MeasurementType
          * @enum {string}
          */
-        MeasurementType: "release_efficiency" | "purification_recovery" | "purity" | "observed_mass" | "fingerprint_similarity" | "contaminant_level" | "solubility" | "stability" | "dissolution_time" | "digestion_survival" | "bitterness" | "content_uniformity" | "microbial_count" | "glp1_secretion" | "cell_viability";
+        MeasurementType: "release_efficiency" | "purification_recovery" | "purity" | "observed_mass" | "fingerprint_similarity" | "contaminant_level" | "solubility" | "stability" | "dissolution_time" | "digestion_survival" | "bitterness" | "content_uniformity" | "microbial_count" | "glp1_secretion" | "cell_viability" | "degree_of_hydrolysis" | "process_recovery" | "process_mass" | "composition" | "marker_content" | "hygroscopicity" | "water_activity" | "turbidity" | "powder_flow";
         /**
          * MetabolicBrief
          * @description Stage 1 brief for metabolism / weight control; the single configuration Stages 4, 6, 8 and 11 read.
@@ -3325,6 +4607,153 @@ export interface components {
             /** Weights Source */
             weights_source?: string | null;
         };
+        /** PairSimilarity */
+        PairSimilarity: {
+            /**
+             * Cosine
+             * @description Cosine similarity of the lots' peptide abundance vectors: 1 for identical profiles, 0 when none is shared.
+             */
+            cosine: number;
+            /** Lot A */
+            lot_a: string;
+            /** Lot B */
+            lot_b: string;
+        };
+        /** PeptideCall */
+        PeptideCall: {
+            /** Observed Percent */
+            observed_percent: number | null;
+            /** Predicted Mass Percent */
+            predicted_mass_percent: number | null;
+            /** Sequence */
+            sequence: string;
+            /**
+             * Status
+             * @description confirmed: predicted and observed. not_observed: predicted only. unexpected: observed only.
+             * @enum {string}
+             */
+            status: "confirmed" | "not_observed" | "unexpected";
+        };
+        /** PeptideComparison */
+        PeptideComparison: {
+            /** Digestion State */
+            digestion_state: string;
+            /**
+             * Explained Share
+             * @description Abundance of the observed peptides that were predicted / abundance of all observed, 0 to 1.
+             */
+            explained_share: number | null;
+            /**
+             * Label
+             * @default OBSERVED
+             * @constant
+             */
+            label: "OBSERVED";
+            /** Lot Id */
+            lot_id: string;
+            /** Note */
+            note?: string | null;
+            /** Peptides */
+            peptides: components["schemas"]["PeptideCall"][];
+        };
+        /** PeptideEntry */
+        PeptideEntry: {
+            /** Charge */
+            charge: number;
+            /** Mz */
+            mz?: number | null;
+            /** Raw Intensity */
+            raw_intensity: number;
+            /**
+             * Relative Abundance Percent
+             * @description Share of the run's total signal, percent.
+             */
+            relative_abundance_percent: number;
+            /** Sequence */
+            sequence: string;
+        };
+        /**
+         * PeptideList
+         * @description The peptides one LC-MS/MS run observed in one lot of a hydrolysate.
+         */
+        PeptideList: {
+            /**
+             * Candidate Id
+             * @description The hydrolysate, `<protein id>@<condition id>`.
+             */
+            candidate_id: string;
+            /**
+             * Digestion State
+             * @description none: the lot as made. before / after: the lot before and after the simulated digestion.
+             * @default none
+             * @enum {string}
+             */
+            digestion_state: "none" | "before" | "after";
+            /** Entries */
+            entries: components["schemas"]["PeptideEntry"][];
+            /** Id */
+            id?: string;
+            /**
+             * Is Test Data
+             * @default false
+             */
+            is_test_data: boolean;
+            /**
+             * Label
+             * @default OBSERVED
+             * @constant
+             */
+            label: "OBSERVED";
+            /**
+             * Lot Id
+             * @description One independent production run.
+             */
+            lot_id: string;
+            /**
+             * Method
+             * @description The LC-MS/MS method.
+             */
+            method: string;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Performed At
+             * Format: date-time
+             */
+            performed_at?: string;
+            /**
+             * Qc Status
+             * @default pending
+             * @enum {string}
+             */
+            qc_status: "pending" | "passed" | "failed";
+            /**
+             * Version Hash
+             * @description Filled in by the system on save.
+             */
+            version_hash?: string | null;
+        };
+        /** Potency */
+        Potency: {
+            effective_concentration: components["schemas"]["EffectiveConcentration"];
+            marker_content_mg_per_g: components["schemas"]["MeasuredInput"] | null;
+            /**
+             * Marker Observed
+             * @description Whether LC-MS/MS observed the marker in this lot's fingerprint.
+             */
+            marker_observed: boolean | null;
+            /** Marker Peptide */
+            marker_peptide: string | null;
+            /**
+             * Specification
+             * @enum {string}
+             */
+            specification: "marker_peptide" | "glp1_activity";
+            /** Unit */
+            unit: string;
+            /** @description The specification's value: mg marker peptide per g (marker_peptide), or mL brought to the effective concentration per g (glp1_activity: 1000 / effective concentration). */
+            value: components["schemas"]["Figure"];
+        };
         /** ProductionCost */
         ProductionCost: {
             enzyme: components["schemas"]["Figure"];
@@ -3416,6 +4845,17 @@ export interface components {
             release_efficiency: components["schemas"]["MeasuredInput"];
             request: components["schemas"]["ProductionRequest"];
             theoretical_yield: components["schemas"]["TheoreticalYield"];
+        };
+        /** Reconciliation */
+        Reconciliation: {
+            /** Candidate Id */
+            candidate_id: string;
+            /** Peptides */
+            peptides: components["schemas"]["PeptideComparison"][];
+            /** Relative Error Limit */
+            relative_error_limit: number;
+            /** Scalars */
+            scalars: components["schemas"]["ScalarComparison"][];
         };
         /**
          * RejectionSummary
@@ -3535,6 +4975,61 @@ export interface components {
              * @default 3
              */
             pop_size: number;
+        };
+        /** ScalarComparison */
+        ScalarComparison: {
+            /**
+             * Error
+             * @description measured - predicted.
+             */
+            error: number | null;
+            /**
+             * Gap Flag
+             * @description True when the relative error is above the limit: the prediction method is flagged, the measurement is not.
+             */
+            gap_flag: boolean | null;
+            /**
+             * Measured Confidence
+             * @enum {string}
+             */
+            measured_confidence: "UNKNOWN" | "LOW" | "MEDIUM" | "HIGH";
+            /** Measured Lots */
+            measured_lots: number;
+            /** Measurement Ids */
+            measurement_ids: string[];
+            /** Quantity */
+            quantity: string;
+            /**
+             * Relative Error
+             * @description |measured - predicted| / measured; None when the measured value is 0 or either value is missing.
+             */
+            relative_error: number | null;
+            /** Unit */
+            unit: string;
+            /**
+             * Used
+             * @description The label of the value that counts.
+             * @enum {string}
+             */
+            used: "MEASURED" | "ASSUMED" | "PREDICTED" | "UNKNOWN";
+            /**
+             * Values
+             * @description Every value there is, highest precedence first.
+             */
+            values: components["schemas"]["Valued"][];
+        };
+        /** Serving */
+        Serving: {
+            /** Dissolving Volume Ml */
+            dissolving_volume_ml: number | null;
+            /** Effective Concentration Mg Per Ml */
+            effective_concentration_mg_per_ml: number | null;
+            /** Note */
+            note: string;
+            /** Resulting Mg Per Ml */
+            resulting_mg_per_ml: number | null;
+            /** Serving Mass G */
+            serving_mass_g: number | null;
         };
         /** Stage11CosmeticRequest */
         Stage11CosmeticRequest: {
@@ -4615,6 +6110,21 @@ export interface components {
              */
             rejected_difficulty_classes: string[];
         };
+        /** StageConditions */
+        StageConditions: {
+            /** Ph */
+            ph: number;
+            /**
+             * Temperature C
+             * @description deg C
+             */
+            temperature_c: number;
+            /**
+             * Time Min
+             * @description minutes
+             */
+            time_min: number;
+        };
         /**
          * TheoreticalYield
          * @description A ceiling from the sequences and the digestion pathway alone, not a forecast.
@@ -4640,6 +6150,41 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** Valued */
+        Valued: {
+            /**
+             * Label
+             * @enum {string}
+             */
+            label: "MEASURED" | "ASSUMED" | "PREDICTED";
+            /** Value */
+            value: number;
+        };
+        /**
+         * YieldChain
+         * @description substrate protein x soluble fraction x fractionation recovery x drying recovery, all on dry solids.
+         */
+        YieldChain: {
+            dry_ingredient_mg: components["schemas"]["Figure"];
+            drying_recovery: components["schemas"]["MeasuredInput"];
+            fraction_kept_mg: components["schemas"]["Figure"];
+            /**
+             * Fractionation
+             * @enum {string}
+             */
+            fractionation: "applied" | "not_applied";
+            /** @description Counted as 1 (n 0, no basis) when fractionation is not applied. */
+            fractionation_recovery: components["schemas"]["MeasuredInput"];
+            /**
+             * Fractionation Status
+             * @description not applied (counted as 1), measured, or not measured.
+             */
+            fractionation_status: string;
+            /** @description g dry ingredient per g substrate protein; needs no mass. */
+            overall_yield_g_per_g: components["schemas"]["Figure"];
+            soluble_fraction: components["schemas"]["MeasuredInput"];
+            soluble_hydrolysate_mg: components["schemas"]["Figure"];
         };
     };
     responses: never;
@@ -4699,6 +6244,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DigestionSettingsResponse"];
+                };
+            };
+        };
+    };
+    run_hydrolysate_inverse_design_api_v1_food_hydrolysate_inverse_design_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InverseDesignRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InverseDesignResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4881,7 +6459,7 @@ export interface operations {
         parameters: {
             query: {
                 candidate_id: string;
-                lot_id: string;
+                lot_id?: string | null;
                 include_test_data?: boolean;
                 experiment_id?: string | null;
             };
@@ -5013,6 +6591,77 @@ export interface operations {
             };
         };
     };
+    post_food_peptide_list_api_v1_jobs_food__job_id__candidates__peptide_id__peptide_lists_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                peptide_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeptideList"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodPeptideListSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_derived_values_api_v1_jobs_food__job_id__derived_values_get: {
+        parameters: {
+            query: {
+                candidate_id: string;
+                include_test_data?: boolean;
+                fractionation_applied?: boolean | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodDerivedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_food_dossier_api_v1_jobs_food__job_id__dossiers__peptide_id__get: {
         parameters: {
             query?: {
@@ -5113,6 +6762,206 @@ export interface operations {
             };
         };
     };
+    get_food_hydrolysate_dossiers_pdf_api_v1_jobs_food__job_id__hydrolysate_dossiers_pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_food_hydrolysate_formulation_assessment_api_v1_jobs_food__job_id__hydrolysate_formulation_assessment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydrolysateFormulationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrolysateFormulationResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_food_hydrolysate_production_assessment_api_v1_jobs_food__job_id__hydrolysate_production_assessment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydrolysateProductionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrolysateProductionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_job_hydrolysates_api_v1_jobs_food__job_id__hydrolysates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrolysateResultsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_job_hydrolysate_composition_api_v1_jobs_food__job_id__hydrolysates__hydrolysate_id__composition_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+                hydrolysate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrolysateCompositionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_peptide_lists_api_v1_jobs_food__job_id__peptide_lists_get: {
+        parameters: {
+            query?: {
+                candidate_id?: string | null;
+                lot_id?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoodPeptideListsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_food_production_assessment_api_v1_jobs_food__job_id__production_assessment_post: {
         parameters: {
             query?: never;
@@ -5166,6 +7015,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FoodRunProteinsResponse"] | components["schemas"]["ArchivedFoodProteinsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_food_reconciliation_api_v1_jobs_food__job_id__reconciliation_get: {
+        parameters: {
+            query: {
+                candidate_id: string;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reconciliation"];
                 };
             };
             /** @description Validation Error */

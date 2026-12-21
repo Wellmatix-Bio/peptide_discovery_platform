@@ -3,8 +3,8 @@ the cuts still inside it, and final or intermediate. The recorded origin is comp
 by its template fragment, the part of the parent that digestion produces."""
 from __future__ import annotations
 
-from food.b_digestion.engine import digest_substrate
-from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide.engine import digest_substrate
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 
 
 def _cut(row: dict | None) -> dict | str:

@@ -7,7 +7,7 @@ peptide whose lineage cannot be reproduced never reaches a report as if it could
 from __future__ import annotations
 
 from food.c_discovery import settings
-from food.b_digestion.engine import peptide_id
+from food.b_digestion.purified_peptide.engine import peptide_id
 from food.a_proteins.protein import Protein
 from food.shared.candidate import FoodPeptideCandidate
 

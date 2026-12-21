@@ -31,17 +31,19 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
+    field_validator,
     model_validator,
 )
 from common import storage
-from food.b_digestion.engine import run as run_digestion
-from food.b_digestion.rules import build_registry as digestion_registry
-from food.b_digestion.settings import (
+from food.b_digestion.hydrolysate.condition import HydrolysisCondition, PathwayId
+from food.b_digestion.purified_peptide.engine import run as run_digestion
+from food.b_digestion.purified_peptide.rules import build_registry as digestion_registry
+from food.b_digestion.purified_peptide.settings import (
     DEFAULT_SETTINGS as DIGESTION_DEFAULT_SETTINGS,
     PROTEASE_PATHWAYS,
     with_options,
 )
-from food.b_digestion.validation import (
+from food.b_digestion.purified_peptide.validation import (
     LIMITATIONS as DIGESTION_LIMITATIONS,
     RULE_VALIDATION,
 )
@@ -77,17 +79,28 @@ from food.shared.dossier import (
     parse_log,
     ranking_summary,
 )
+from food.d_production.hydrolysate.schema import HydrolysateProductionRequest, HydrolysateProductionResult
 from food.d_production.schema import ProductionRequest, ProductionResult
+from food.e_validation.derived import DerivedValue, derived_values
+from food.e_validation.peptide_list import PeptideList
+from food.e_validation.reconcile import Reconciliation, reconcile
+from food.f_formulation.hydrolysate.schema import HydrolysateFormulationRequest, HydrolysateFormulationResult
 from food.shared.derived import restore_derived
 from food.shared.dossier_pdf import dossier_pdf
+from food.shared.hydrolysate_store import is_hydrolysate_run, read_composition, read_results as read_hydrolysate_results, top_fragments
 from food.e_validation.stage import (
     ConcurrentUpdate,
+    BatchSummary,
     InvalidMeasurement,
     MeasurementSummary,
     UnknownPeptide,
     add_experiment,
+    add_peptide_list,
     assay_entries,
+    read_peptide_lists,
     summarize,
+    summarize_batches,
+    _ranked_ids as ranked_ids,
 )
 from food.f_formulation.schema import FormulationRequest, FormulationResult
 from food.shared.module_entities import (
@@ -95,6 +108,7 @@ from food.shared.module_entities import (
     Experiment,
     Protein,
     ProteinQCIssue,
+    Workspace,
 )
 from food.shared.protein_facts import (
     load_protein_clusters,
@@ -232,6 +246,11 @@ class JobStatusResponse(BaseModel):
     #: dies writes nothing further. Read `run_state` for the reconciled answer.
     status: str
     stage: str | None = "pending"
+    #: How far a run is: the stage the worker last reported as a plain sentence (food runs), which stage of how many it is, and the share of the stages that have finished.
+    stage_label: str | None = None
+    step: int | None = None
+    steps: int | None = None
+    progress: float | None = None
     vertex_state: str
     #: `status` and `vertex_state` reconciled, so a client does not have to. See run_state().
     run_state: str = "submitted"
@@ -851,6 +870,7 @@ def _local_immunomodulation_status(name: str) -> JobStatusResponse:
         job_id=name,
         status=worker_status or "pending",
         stage=_stage_of(results, worker_status),
+        **_progress_of(results, _stage_of(results, worker_status)),
         vertex_state=vertex_state,
         run_state=run_state(worker_status, vertex_state),
         error=(results.get("error") if results else None),
@@ -992,9 +1012,16 @@ class FoodProteinEdit(BaseModel):
     )
 
 
+MAX_HYDROLYSIS_CONDITIONS = 20  # each protein is simulated under each condition, so the number of candidates is proteins x conditions
+
+
 class FoodCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, description="Caller's name for the run.")
+    workspace: Workspace = Field(
+        default="purified_peptide",
+        description="The dashboard making the request. It decides the pipeline: `purified_peptide` digests the proteins into peptides, `hydrolysate` hydrolyses them under `conditions`. A request_id reused with another workspace is refused (409).",
+    )
     fasta: str | None = Field(
         default=None,
         min_length=1,
@@ -1019,6 +1046,20 @@ class FoodCreateRequest(BaseModel):
         min_length=1,
         description="Fields to set on individual proteins before the run starts (see FoodProteinEdit); at most one edit per protein.",
     )
+    conditions: list[HydrolysisCondition] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_HYDROLYSIS_CONDITIONS,
+        description="Hydrolysate workspace: the hydrolysis conditions every protein is hydrolysed under (see HydrolysisCondition); each protein under each condition is one candidate. Required with workspace `hydrolysate`, refused with `purified_peptide`.",
+    )
+
+    @model_validator(mode="after")
+    def _conditions_go_with_the_hydrolysate_workspace(self):
+        if (self.workspace == "hydrolysate") != (self.conditions is not None):
+            raise ValueError("send conditions with workspace hydrolysate, and only then")
+        if self.conditions and len({c.id for c in self.conditions}) != len(self.conditions):
+            raise ValueError("the same hydrolysis condition is given twice")
+        return self
 
     @model_validator(mode="after")
     def _one_input(self):
@@ -1051,6 +1092,8 @@ class FoodCreateResponse(CreateJobResponse):
         description="Upload records that did not become a protein: an error drops a record (no sequence, a non-standard residue, a header range that does not fit), a warning names a duplicate sequence that was left out. `id` is `record N`, the record's position in the FASTA.",
     )
     input_mode: Literal["upload", "library"] = "upload"
+    workspace: Workspace = "purified_peptide"
+    condition_ids: list[str] = Field(default_factory=list, description="Hydrolysate workspace: the id of each condition of the request, in order; a result names its condition by this id. Empty for purified peptides.")
 
 
 class LibraryProteinInfo(BaseModel):
@@ -1099,6 +1142,10 @@ DIGESTION_MAX_PROTEINS, DIGESTION_MAX_RESIDUES = 50, 30000
 
 class DigestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    workspace: Workspace = Field(
+        default="purified_peptide",
+        description="The dashboard making the request; echoed in the response. The digestion is the same for both values.",
+    )
     fasta: str | None = Field(
         default=None,
         min_length=1,
@@ -1235,6 +1282,7 @@ class DigestionCleavageMap(BaseModel):
 
 class DigestionResponse(BaseModel):
     evidence_class: Literal["THEORETICAL"] = "THEORETICAL"
+    workspace: Workspace
     settings: dict
     settings_warnings: list[str]
     rule_validation: dict[str, str]
@@ -1277,6 +1325,115 @@ def food_digestion_settings():
             "max_residues": DIGESTION_MAX_RESIDUES,
             "max_peptides_per_page": 2000,
         },
+    )
+
+
+INVERSE_MAX_RESIDUES = 1000  # the longest protein the inverse design takes; the engine was validated up to 974
+
+
+class InverseDesignRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sequence: str = Field(min_length=2, max_length=INVERSE_MAX_RESIDUES, description="The protein to hydrolyse: one chain of the 20 standard amino acids.")
+    pathway: PathwayId = Field(description="The digestion pathway, as in a hydrolysis condition.")
+    target_dh_pct: float = Field(gt=0, lt=100, description="The degree of hydrolysis to reach (%). A design is a hit when the predicted value is within 1 percentage point of it.")
+    max_edits: int = Field(
+        default=0,
+        ge=0,
+        le=5,
+        description="How many single-residue swaps the design may use. Swaps are tried only when the conditions alone cannot reach the target; they rarely add more than a few percentage points and cost many more forward-model calls.",
+    )
+    seed: int = Field(default=1, ge=1, description="The search is deterministic for a seed; another seed can give another, equally good design. 0 is not allowed: the search library reads it as \"pick a random seed\".")
+
+    @field_validator("sequence")
+    @classmethod
+    def _standard_residues(cls, value: str) -> str:
+        value = "".join(value.split()).upper()
+        bad = sorted(set(value) - set("ACDEFGHIKLMNPQRSTVWY"))
+        if bad:
+            raise ValueError(f"residues outside the 20 standard amino acids: {bad}")
+        return value
+
+
+class InverseDesignStage(BaseModel):
+    enzymes: list[str]
+    ph: float
+    temperature_c: float
+    time_min: float
+    enzyme_ratio_pct: float = Field(description="Enzyme to protein mass ratio (% w/w) of this stage, for each enzyme of it.")
+
+
+class InverseDesignBounds(BaseModel):
+    ph: tuple[float, float]
+    temperature_c: tuple[float, float]
+    time_min: tuple[float, float]
+    enzyme_ratio_pct: tuple[float, float]
+
+
+class InverseDesignEdit(BaseModel):
+    position: int = Field(description="1-based position in the submitted sequence.")
+    from_residue: str
+    to_residue: str
+
+
+class InverseDesignResponse(BaseModel):
+    status: Literal["hit", "target_above_reachable", "not_converged"] = Field(
+        description="hit: the predicted DH is within 1 percentage point of the target. target_above_reachable: the target is above what the conditions and the allowed swaps reach. not_converged: the search ended short of the target."
+    )
+    success: bool
+    pathway: PathwayId
+    target_dh_pct: float
+    predicted_dh_pct: float = Field(description="The forward model's prediction for the returned conditions and edits, not a measurement.")
+    error_pp: float = Field(description="Distance of the prediction from the target, in percentage points.")
+    stages: list[InverseDesignStage]
+    edits: list[InverseDesignEdit]
+    edited_sequence: str | None = Field(default=None, description="The sequence with the edits applied; null when there are none.")
+    bounds: list[InverseDesignBounds] = Field(description="The box the conditions were searched in, per stage. These are working placeholders, not laboratory limits.")
+    forward_model_calls: int
+    seconds: float
+    notes: list[str]
+
+
+INVERSE_NOTES = [
+    "The degree of hydrolysis is the simulation's prediction, not a measurement; the design adds no error estimate of its own.",
+    "The only objective is the degree of hydrolysis: peptide sizes, bioactivity, cost, taste and safety are not considered.",
+    "The condition bounds are working placeholders, not laboratory limits, and the stages of a two-stage pathway are searched without any link between them.",
+    "Swaps are single-residue substitutions chosen greedily; whether the swapped protein can be made, folds or stays functional is not checked.",
+]
+
+
+@app.post("/api/v1/food/hydrolysate/inverse-design", response_model=InverseDesignResponse)
+def run_hydrolysate_inverse_design(request: InverseDesignRequest):
+    """Find process conditions (and, if allowed, a few single-residue swaps) for which the hydrolysis simulation predicts the target degree of hydrolysis. It runs the hybrid inverse engine
+    (CMA-ES on the conditions, greedy swaps only if the conditions alone fall short) around the forward simulation. Read the notes in the response before using a design."""
+    from food.b_digestion.hydrolysate.inverse import EngineEvaluator, design  # imported here: the search library is only needed by this route
+    from food.b_digestion.hydrolysate.simulation.engine import PATHWAYS
+
+    evaluator = EngineEvaluator()
+    result = design(evaluator, request.sequence, request.pathway, request.target_dh_pct / 100.0, max_edits=request.max_edits, seed=request.seed)
+    stages = PATHWAYS[request.pathway]
+    edited = list(request.sequence)
+    for position, residue in result.edits:
+        edited[position] = residue
+    return InverseDesignResponse(
+        status=result.status,
+        success=result.success,
+        pathway=request.pathway,
+        target_dh_pct=request.target_dh_pct,
+        predicted_dh_pct=100 * result.predicted_dh,
+        error_pp=100 * result.error,
+        stages=[
+            InverseDesignStage(enzymes=enzymes, ph=ph, temperature_c=temperature, time_min=minutes, enzyme_ratio_pct=100 * ratio)
+            for enzymes, (ph, temperature, minutes, ratio) in zip(stages, result.conditions)
+        ],
+        edits=[InverseDesignEdit(position=p + 1, from_residue=request.sequence[p], to_residue=a) for p, a in result.edits],
+        edited_sequence="".join(edited) if result.edits else None,
+        bounds=[
+            InverseDesignBounds(ph=ph, temperature_c=temperature, time_min=minutes, enzyme_ratio_pct=(100 * ratio[0], 100 * ratio[1]))
+            for ph, temperature, minutes, ratio in evaluator.bounds(request.pathway)
+        ],
+        forward_model_calls=result.calls,
+        seconds=result.seconds,
+        notes=INVERSE_NOTES,
     )
 
 
@@ -1373,6 +1530,7 @@ def run_food_digestion(request: DigestionRequest):
             )
     lengths = {s.substrate_id: len(s.sequence) for s in substrates}
     return DigestionResponse(
+        workspace=request.workspace,
         settings=settings.to_dict(),
         settings_warnings=settings.ph_warnings(),
         rule_validation={
@@ -1551,6 +1709,8 @@ def _store_food_input(
         fasta_path=storage.join(run_dir, "proteins.fasta"),
         food_source=request.food_source or "",
         allergen_source=request.allergen_source,
+        workspace=request.workspace,
+        conditions=request.conditions or [],
         run_id="",
         artifacts_dir="",
         model_store="",
@@ -1568,6 +1728,8 @@ def _food_response(
         accepted=fi.accepted,
         rejected=fi.rejected,
         input_mode=fi.mode,
+        workspace=request.workspace,
+        condition_ids=[c.id for c in request.conditions or []],
     )
 
 
@@ -1853,7 +2015,7 @@ def create_food_job(request: FoodCreateRequest):
     """Start a food-peptide run: digestion, generation, screening, gut stability, ranking and a provenance check.
 
     Two input modes. **Upload**: send `fasta` and `food_source`; every record is checked (a record that fails is reported in `rejected`, and a FASTA with no usable record is a 422),
-    and each record is compared with the food protein library: a protein that is not in the library is not rejected, it is reported as `not_in_library` and keeps what you supplied.
+    and each record is compared with the food protein library: a protein that is not in the library is not rejected, nothing is reported about it and it keeps what you supplied.
     **Library**: send `library_proteins` (substrate ids from `GET /api/v1/food/library/proteins`); their family, allergen-source flag and release come from the library.
     With DEV_MODE the job runs as a local process on local weights, otherwise as a Vertex AI Custom Job.
     """
@@ -2125,24 +2287,112 @@ def _read_json_if_present(path: str, default):
 
 
 # Declared before the generic /{job_id:path}/... routes, as the status route above.
+class HydrolysateResult(BaseModel):
+    id: str = Field(description="`<protein id>@<condition id>`.")
+    rank: int
+    protein: dict = Field(description="protein_id, accession, name, food_source, allergen_source, length.")
+    condition_id: str
+    condition: dict = Field(description="The hydrolysis condition the protein was run under.")
+    cheap_filters: dict = Field(description="Per rule: score, share, dropped; and the Pareto dominators and front among the recipes that passed.")
+    endpoints: dict = Field(description="The endpoint aggregation: mass percentages with alerts and coverage, and the GLP-1 summary.")
+    ranking: dict = Field(description="rank, dominators, front, and the objective values the Pareto ranking compared (higher is better).")
+
+
+class HydrolysateResultsResponse(BaseModel):
+    job_id: str
+    run_id: str
+    status: str
+    n_final: int | None = None
+    hydrolysates: list[HydrolysateResult] = Field(default_factory=list, description="The final hydrolysates, best first. Empty until the job has succeeded.")
+
+
+class HydrolysateFragment(BaseModel):
+    sequence: str
+    length: int
+    molecular_weight: float
+    copies: float = Field(description="Expected copies per parent molecule.")
+    mass_fraction: float = Field(description="Share of the hydrolysate's mass, 0 to 1.")
+
+
+class HydrolysateCompositionResponse(BaseModel):
+    id: str
+    stage_dh: list[float] = Field(description="Degree of hydrolysis after each stage (fraction); the last is the final DH.")
+    degree_of_hydrolysis: float
+    n_fragments: int
+    n_bonds: int
+    cleavage_probability_mean: float = Field(description="Mean of the simulated cleavage probability over every peptide bond.")
+    fragments: list[HydrolysateFragment] = Field(description="The `limit` fragments with the most mass.")
+
+
+def _hydrolysate_run_dir(job_id: str) -> tuple[str, str, str]:
+    name, run_dir = _food_run_dir(job_id)
+    status_path = storage.join(run_dir, "results.json")
+    if not storage.exists(status_path):
+        raise HTTPException(404, "Job results not found")
+    return name, run_dir, json.loads(storage.read_text(status_path)).get("status", "unknown")
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/hydrolysates", response_model=HydrolysateResultsResponse)
+def get_food_job_hydrolysates(job_id: str):
+    """The final hydrolysates of a finished hydrolysate run, best first, each with its protein, condition, cheap-filter scores, endpoint aggregation and ranking. Empty until the job has succeeded; 409 for a purified-peptide run."""
+    name, run_dir, status = _hydrolysate_run_dir(job_id)
+    response = HydrolysateResultsResponse(job_id=name, run_id=_run_id_from_job_id(name), status=status)
+    if status != "success":
+        return response
+    if not is_hydrolysate_run(run_dir):
+        raise HTTPException(409, "This is not a hydrolysate run")
+    response.hydrolysates = [HydrolysateResult(rank=r["ranking"]["rank"], **{k: r[k] for k in ("id", "protein", "condition_id", "condition", "cheap_filters", "endpoints", "ranking")}) for r in read_hydrolysate_results(run_dir)]
+    response.n_final = len(response.hydrolysates)
+    return response
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/hydrolysates/{hydrolysate_id}/composition", response_model=HydrolysateCompositionResponse)
+def get_food_job_hydrolysate_composition(job_id: str, hydrolysate_id: str, limit: int = Query(50, ge=1, le=1000)):
+    """The simulated composition of one final hydrolysate: the DH after each stage, the cleavage probability summary and the `limit` fragments with the most mass."""
+    _, run_dir, status = _hydrolysate_run_dir(job_id)
+    composition = read_composition(run_dir, hydrolysate_id) if status == "success" else None
+    if composition is None:
+        raise HTTPException(404, "No such hydrolysate in this run")
+    probabilities = composition["bond_probabilities"]
+    return HydrolysateCompositionResponse(
+        id=hydrolysate_id, stage_dh=composition["stage_dh"], degree_of_hydrolysis=composition["stage_dh"][-1], n_fragments=len(composition["copies"]), n_bonds=len(probabilities),
+        cleavage_probability_mean=sum(probabilities) / len(probabilities) if probabilities else 0.0, fragments=top_fragments(composition, limit),
+    )
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/hydrolysate-dossiers.pdf")
+def get_food_hydrolysate_dossiers_pdf(job_id: str):
+    """One PDF of the best 25 hydrolysates of a finished hydrolysate run, best first, one page each: the protein, the hydrolysis condition, the degree of hydrolysis after each stage, the predicted endpoints (aggregation, cytotoxicity,
+    solubility, bitterness, GLP-1 activity) with how much of the mass the models could not score, and the 10 fragments with the most mass. Everything on a page is a prediction, and the page says so. 404 for an unknown or unfinished run; 409 for
+    a run that is not a hydrolysate run."""
+    from food.shared.hydrolysate_dossier import hydrolysate_dossier_pdf
+
+    name, run_dir, status = _hydrolysate_run_dir(job_id)
+    if status != "success":
+        raise HTTPException(404, "The job has not succeeded; there is no dossier yet")
+    if not is_hydrolysate_run(run_dir):
+        raise HTTPException(409, "This is not a hydrolysate run")
+    try:
+        body = hydrolysate_dossier_pdf(run_dir)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return _pdf_response(body, f"hydrolysate_dossiers_{_run_id_from_job_id(name)}.pdf")
+
+
 @app.get(
     "/api/v1/jobs/food/{job_id:path}/results", response_model=FoodJobResultsResponse | ArchivedFoodResults
 )
 def get_food_job_results(job_id: str):
     """The ranked peptides of a finished food run with their traceability, applicability and limitations, and the shortlist. Empty until the job has succeeded."""
-    name = job_name(job_id)
+    name, run_dir = _food_run_dir(job_id)
     run_id = _run_id_from_job_id(name)
-    artifacts = (
-        _local_artifacts()
-        if DEV_MODE and name.startswith(LOCAL_JOB_PREFIX)
-        else required("VERTEX_ARTIFACTS_DIR")
-    )
-    run_dir = storage.join(artifacts, "runs", run_id)
     status_path = storage.join(run_dir, "results.json")
     if not storage.exists(status_path):
         raise HTTPException(404, "Job results not found")
     status_payload = json.loads(storage.read_text(status_path))
     status = status_payload.get("status", "unknown")
+    if status == "success" and is_hydrolysate_run(run_dir):
+        raise HTTPException(409, "This is a hydrolysate run: read /hydrolysates")
     response = FoodJobResultsResponse(
         job_id=name, run_id=run_id, status=status, n_final=status_payload.get("n_final")
     )
@@ -2256,6 +2506,81 @@ def post_food_production_assessment(job_id: str, request: ProductionRequest):
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:  # ProductionError, or a pathway or a limit the digestion settings refuse
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/jobs/food/{job_id:path}/hydrolysate-production-assessment",
+    response_model=HydrolysateProductionResult,
+)
+def post_food_hydrolysate_production_assessment(job_id: str, request: HydrolysateProductionRequest):
+    """Module D for one lot of a final hydrolysate of a finished hydrolysate run, all on dry solids: the measured DH beside the simulated one, the yield chain (soluble fraction, fractionation recovery, drying recovery) and its mass-balance
+    closure, the composition, the potency (marker peptide or GLP-1 effective concentration), the materials cost (protein and enzyme only) per g and per effective dose, the variability across batches and the LC-MS/MS fingerprint
+    similarity. A figure is null when a measurement it needs is missing. 404 for a hydrolysate that is not a final one of the run; 422 for an experiment without measurements of the lot or a price for an enzyme the pathway does not use."""
+    from food.d_production.hydrolysate.stage import HydrolysateProductionError, produce_hydrolysate
+
+    _, run_dir = _finished_food_run(job_id)
+    try:
+        return produce_hydrolysate(run_dir, request)
+    except UnknownPeptide as exc:
+        raise HTTPException(404, f"{request.candidate_id} is not a final hydrolysate of this run") from exc
+    except HydrolysateProductionError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class FoodPeptideListSaved(BaseModel):
+    peptide_list: PeptideList
+
+
+class FoodPeptideListsResponse(BaseModel):
+    job_id: str
+    peptide_lists: list[PeptideList] = Field(default_factory=list, description="In the order saved.")
+
+
+@app.post(
+    "/api/v1/jobs/food/{job_id:path}/candidates/{peptide_id}/peptide-lists",
+    response_model=FoodPeptideListSaved,
+    status_code=201,
+)
+def post_food_peptide_list(job_id: str, peptide_id: str, request: PeptideList):
+    """Record the peptides one LC-MS/MS run observed in a lot of a final hydrolysate (sequence, raw intensity, relative abundance in percent adding up to 100, charge, optional m/z; `digestion_state` none, before or after), in the run's `assay_data.json` next to the
+    hydrolysate's experiments. They are observations, kept apart from the simulated composition. 404 when the run is unknown or unfinished or the hydrolysate is not a final one of it; 422 when the body is for another hydrolysate or reuses an id; 409 when the file kept changing while saving."""
+    _, run_dir = _finished_food_run(job_id)
+    if request.candidate_id != peptide_id:
+        raise HTTPException(422, f"the peptide list is of {request.candidate_id}, not of {peptide_id}")
+    try:
+        return FoodPeptideListSaved(peptide_list=add_peptide_list(run_dir, request))
+    except UnknownPeptide:
+        raise HTTPException(404, f"{peptide_id} is not a final hydrolysate of this run")
+    except InvalidMeasurement as exc:
+        raise HTTPException(422, str(exc))
+    except ConcurrentUpdate as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/peptide-lists", response_model=FoodPeptideListsResponse)
+def get_food_peptide_lists(job_id: str, candidate_id: str | None = None, lot_id: str | None = None):
+    """The saved peptide lists of the run, optionally of one hydrolysate and one lot."""
+    name, run_dir = _finished_food_run(job_id)
+    return FoodPeptideListsResponse(job_id=name, peptide_lists=read_peptide_lists(run_dir, candidate_id, lot_id))
+
+
+@app.post(
+    "/api/v1/jobs/food/{job_id:path}/hydrolysate-formulation-assessment",
+    response_model=HydrolysateFormulationResult,
+)
+def post_food_hydrolysate_formulation_assessment(job_id: str, request: HydrolysateFormulationRequest):
+    """Module F for one lot of a final hydrolysate of a finished hydrolysate run: the formulation matrix, one row per attribute, form (tablet_capsule, powder_sachet, ready_to_drink) and group of measurements, with the dose as the
+    main constraint: the serving mass, the effective concentration and potency (Module D), and for tablet/capsule the units per serving from an ASSUMED fill mass, flagged when above the assumed practical maximum. Composition replaces
+    purity; stability, digestion survival and content uniformity are read for the marker peptide or potency; hygroscopicity, water activity, turbidity, flowability and compressibility are added; bitterness is marked high and sits
+    beside the degree of hydrolysis. Confidence follows Module D: HIGH needs 3 or more lots within the spread limit (CV 0.25), MEDIUM 2 lots, LOW 1. A row with no measurement is UNKNOWN with the test it needs. Nothing is stored.
+    404 for a hydrolysate that is not a final one of the run."""
+    from food.f_formulation.hydrolysate.stage import formulation_matrix as hydrolysate_formulation_matrix
+
+    _, run_dir = _finished_food_run(job_id)
+    try:
+        return hydrolysate_formulation_matrix(run_dir, request)
+    except UnknownPeptide as exc:
+        raise HTTPException(404, f"{request.candidate_id} is not a final hydrolysate of this run") from exc
 
 
 @app.post(
@@ -2621,11 +2946,15 @@ def _legacy_food_assay_results(run_dir: str, peptide_id: str | None) -> list[dic
 class FoodAssaySummaryResponse(BaseModel):
     job_id: str
     candidate_id: str
-    lot_id: str
+    lot_id: str | None
     include_test_data: bool
     rows: list[MeasurementSummary] = Field(
         default_factory=list,
-        description="One row per type, unit, set of conditions and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).",
+        description="With a lot: one row per type, unit, set of conditions, basis, analyte, process step, product form and test-data flag that has a usable measurement; a type with none has no row (it is unknown, not zero).",
+    )
+    batches: list[BatchSummary] = Field(
+        default_factory=list,
+        description="Without a lot (hydrolysate runs): the same groups across all lots of the hydrolysate: the lot means, their mean M, the SD between lots, the CV and the confidence.",
     )
 
 
@@ -2637,7 +2966,7 @@ class FoodAssaySummaryResponse(BaseModel):
 def post_food_assay_data(job_id: str, peptide_id: str, request: Experiment):
     """Record the measurements of one experiment for a ranked peptide of a finished run, in the run's `assay_data.json`. An experiment id the peptide already has gets the measurements added to it. A measurement
     is an observation: it never changes the peptide's rank, predictions or evidence class. 404 when the run is unknown or unfinished or the peptide is not ranked in it; 422 for a measurement that breaks the
-    model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot, type, conditions and product form, or whose experiment is stored with another `is_test_data`;
+    model's rules, is of another peptide, reuses a measurement id, replaces a measurement that is not of the same candidate, lot and type, or whose experiment is stored with another `is_test_data`;
     409 for an archived-only run or when the file kept changing while saving.
     """
     _, run_dir = _finished_food_run(job_id)
@@ -2703,25 +3032,48 @@ def get_food_assay_results(job_id: str, peptide_id: str | None = None):
 def get_food_assay_data_summary(
     job_id: str,
     candidate_id: str,
-    lot_id: str,
+    lot_id: str | None = None,
     include_test_data: bool = True,
     experiment_id: str | None = None,
 ):
-    """What the usable measurements of one candidate lot add up to: mean, sample standard deviation, count and pending count per type, unit and set of conditions. A measurement with QC failed is left out,
-    and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out; `experiment_id` keeps only the measurements of that experiment."""
+    """What the usable measurements of one candidate add up to. With `lot_id`: the lot's mean, sample standard deviation, count and pending count per type, unit, set of conditions, basis, analyte, process step and product form.
+    Without it (hydrolysate runs): the batch rows, from the lot means: M, the SD between lots, the CV, the pending and failed counts and the confidence (0 lots UNKNOWN, 1 LOW, 2 MEDIUM, 3 or more HIGH within the CV limit, above it LOW with
+    a note to repeat). A measurement with QC failed is left out, and so is one that a measurement with QC not failed replaces. Real and test data are separate rows; `include_test_data=false` leaves the test rows out;
+    `experiment_id` keeps only the measurements of that experiment. 422 without `lot_id` for a purified run."""
     name, run_dir = _finished_food_run(job_id)
-    return FoodAssaySummaryResponse(
-        job_id=name,
-        candidate_id=candidate_id,
-        lot_id=lot_id,
-        include_test_data=include_test_data,
-        rows=summarize(
-            [e for e in assay_entries(run_dir, candidate_id) if experiment_id is None or e.experiment.id == experiment_id],
-            candidate_id,
-            lot_id,
-            include_test_data,
-        ),
-    )
+    entries = [e for e in assay_entries(run_dir, candidate_id) if experiment_id is None or e.experiment.id == experiment_id]
+    if lot_id is None:
+        if not is_hydrolysate_run(run_dir):
+            raise HTTPException(422, "lot_id is required for a purified-peptide run; batch rows are for hydrolysates")
+        return FoodAssaySummaryResponse(job_id=name, candidate_id=candidate_id, lot_id=None, include_test_data=include_test_data, batches=summarize_batches(entries, candidate_id, include_test_data))
+    return FoodAssaySummaryResponse(job_id=name, candidate_id=candidate_id, lot_id=lot_id, include_test_data=include_test_data, rows=summarize(entries, candidate_id, lot_id, include_test_data))
+
+
+class FoodDerivedResponse(BaseModel):
+    job_id: str
+    candidate_id: str
+    derived: list[DerivedValue]
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/derived-values", response_model=FoodDerivedResponse)
+def get_food_derived_values(job_id: str, candidate_id: str, include_test_data: bool = True, fractionation_applied: bool | None = None):
+    """Values Module E works out for a hydrolysate from its measurements and peptide lists, per lot and then across lots (M, SD between lots, CV, confidence), each with its source measurements and method: the yield chain (`fractionation_applied` says whether it was done; unset, a value entered for it means it was; a skipped step counts as 1), the dry-basis mass-balance closure (null while a stream is missing), marker retention after digestion, the effective concentration in mg/mL (a 4-parameter logistic EC50 from 5 or more
+    concentrations with viability at least 80 % and passing controls, else the minimum effective concentration at alpha 0.05, never averaged together) and the peptide-list cosine similarity between lots. Real and test data are separate rows. 404 for a hydrolysate that is not a final one of a hydrolysate run."""
+    name, run_dir = _finished_food_run(job_id)
+    if not is_hydrolysate_run(run_dir) or candidate_id not in ranked_ids(run_dir):
+        raise HTTPException(404, f"{candidate_id} is not a final hydrolysate of this run")
+    return FoodDerivedResponse(job_id=name, candidate_id=candidate_id, derived=derived_values(assay_entries(run_dir, candidate_id), read_peptide_lists(run_dir, candidate_id), candidate_id, include_test_data, fractionation_applied))
+
+
+@app.get("/api/v1/jobs/food/{job_id:path}/reconciliation", response_model=Reconciliation)
+def get_food_reconciliation(job_id: str, candidate_id: str):
+    """Measured against predicted for a hydrolysate (real data only, QC not failed). The degree of hydrolysis shows the measured value (M across lots) beside the simulated one, with the error (measured minus predicted), the relative error (|measured minus predicted| / measured) and
+    a flag above 0.25 that flags the prediction method only. Each peptide list of a lot is compared with the simulated composition: every peptide is confirmed (predicted and observed), not observed (predicted only) or unexpected (observed only), and the explained share is the observed abundance that
+    was predicted. Nothing here changes a rank, a prediction or an evidence class. 404 for a hydrolysate that is not a final one of a hydrolysate run."""
+    _, run_dir = _finished_food_run(job_id)
+    if not is_hydrolysate_run(run_dir) or candidate_id not in ranked_ids(run_dir):
+        raise HTTPException(404, f"{candidate_id} is not a final hydrolysate of this run")
+    return reconcile(run_dir, candidate_id, summarize_batches(assay_entries(run_dir, candidate_id), candidate_id, include_test_data=False), read_peptide_lists(run_dir, candidate_id))
 
 
 def _stage_of(results: dict | None, worker_status: str | None) -> str:
@@ -2730,6 +3082,14 @@ def _stage_of(results: dict | None, worker_status: str | None) -> str:
     if stage:
         return stage
     return "finished" if worker_status == "success" else "pending"
+
+
+def _progress_of(results: dict | None, stage: str) -> dict:
+    """The progress fields of a status response, from what the worker wrote: the label of a food stage, which stage of how many, and the finished share."""
+    from food.shared.stage_labels import STAGE_LABELS
+
+    done = results or {}
+    return {"stage_label": STAGE_LABELS.get(stage), "step": done.get("step"), "steps": done.get("steps"), "progress": done.get("progress")}
 
 
 def run_state(worker_status: str | None, vertex_state: str | None) -> str:
@@ -2797,6 +3157,7 @@ def get_job_status(job_id: str):
         job_id=job.name,
         status=worker_status or "pending",
         stage=_stage_of(results, worker_status),
+        **_progress_of(results, _stage_of(results, worker_status)),
         vertex_state=vertex_state,
         run_state=run_state(worker_status, vertex_state),
         error=job.error.message or None,

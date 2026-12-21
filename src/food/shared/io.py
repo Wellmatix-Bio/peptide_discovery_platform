@@ -6,18 +6,20 @@ digestion settings (food/shared/derived.py), and the model predictions from the 
 
 from __future__ import annotations
 
+import gzip
 import json
 
 from common import storage
 from common.io import BoundaryWriter
 from food.shared.candidate import FoodPeptideCandidate
+from food.shared.hydrolysate_store import write_results
 from food.shared.derived import restore_derived, without_derived
 from food.shared.protein_facts import load_protein_facts, restore_parent_facts
 from food.shared.run_store import read_ranked_peptides, restore_entities, save_candidate_entities, stripped, write_ranked_peptides
 
 
-RANKING_STAGE = "s07_food_ranking_decision"
-SNAPSHOT_FILES = {"s05_food_screening": "food_screening_stage"}  # the file a stage's snapshot is named after, until the stages lose their sNN names
+RANKING_STAGE = "food_ranking_decision"
+HYDROLYSATE_RANKING_STAGE = "hydrolysate_ranking"
 
 
 class FoodBoundaryWriter(BoundaryWriter):
@@ -37,9 +39,17 @@ class FoodBoundaryWriter(BoundaryWriter):
             return
         storage.ensure_dir(self.candidates_dir)
         storage.write_text(
-            storage.join(self.candidates_dir, f"{SNAPSHOT_FILES.get(stage_name, stage_name)}.jsonl"),
+            storage.join(self.candidates_dir, f"{stage_name}.jsonl"),
             "".join(json.dumps(row) + "\n" for row in rows),
         )
+
+
+class HydrolysateBoundaryWriter(BoundaryWriter):
+    """Keeps only the ranking stage's candidates, the run's result (see food/shared/hydrolysate_store.py). The other stages' candidates are subsets of what that stage received and are not saved."""
+
+    def write(self, stage_name: str, candidates: list, *, run_id: str) -> None:
+        if stage_name == HYDROLYSATE_RANKING_STAGE:
+            write_results(self.run_dir, candidates)
 
 
 def _run_dir(candidates_file: str) -> str:

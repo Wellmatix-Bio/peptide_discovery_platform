@@ -18,8 +18,9 @@ from pydantic import ValidationError
 from backend.worker.worker import CompletedRunExists, completed_run_reason
 from common import storage
 from food.pipeline.run_config import FoodRunConfig
-from food.b_digestion.proteases import list_proteases
-from food.b_digestion.settings import DEFAULT_SETTINGS
+from food.b_digestion.purified_peptide.proteases import list_proteases
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
+from food.shared.io import RANKING_STAGE
 from food.shared.module_entities import FoodRun
 from food.shared.run_store import read_protein_qc_issues, read_proteins, write_digestion_settings, write_protein_qc_issues, write_proteases, write_proteins, write_run
 
@@ -67,7 +68,7 @@ def ranking_rules() -> dict:
 
 def write_ranking_report(runner, run_dir: str) -> None:
     """What the ranking stage knows beyond the ranked candidates (gate, run facts), saved for the results route."""
-    stage = next((s for s in runner.candidate_stages if s.name == "s07_food_ranking_decision"), None)
+    stage = next((s for s in runner.candidate_stages if s.name == RANKING_STAGE), None)
     if stage is not None:
         storage.write_text(storage.join(run_dir, "ranking_report.json"), json.dumps(
             {"gate": stage.gate, "facts": stage.facts, "digestion_warnings": getattr(stage, "digestion_warnings", []), "rules": ranking_rules()}, default=str))
@@ -84,7 +85,7 @@ def write_provenance_check(candidates, proteins, run_dir: str) -> list[dict]:
 
 def run_record(config: FoodRunConfig, status: str, *, n_final: int | None = None, error: str | None = None) -> FoodRun:
     return FoodRun(run_id=config.run_id, seed=config.seed, fasta_path=config.fasta_path, source_records_path=config.source_records_path, model_store=config.model_store,
-                   food_source=config.food_source, allergen_source=config.allergen_source, status=status, n_final=n_final, error=error)
+                   food_source=config.food_source, allergen_source=config.allergen_source, workspace=config.workspace, status=status, n_final=n_final, error=error)
 
 
 def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) -> list:
@@ -101,21 +102,27 @@ def run_job(config_path: str, wait_seconds: float = 0, overwrite: bool = False) 
     try:
         import numpy as np
         import torch
+        from food.pipeline.registry import require_configured_workspace
         from food.pipeline.runner import FoodPipelineRunner
 
+        require_configured_workspace(config.workspace)
+        hydrolysate = config.workspace == "hydrolysate"
         proteins = load_run_proteins(config)
-        write_proteases(run_dir, list_proteases())
-        write_digestion_settings(run_dir, DEFAULT_SETTINGS.to_dict())
+        if not hydrolysate:
+            write_proteases(run_dir, list_proteases())
+            write_digestion_settings(run_dir, DEFAULT_SETTINGS.to_dict())
         if not proteins:
             raise ValueError("no usable protein records in the submitted FASTA: " + "; ".join(f"record {i.record}: {i.message}" for i in read_protein_qc_issues(run_dir)))
         random.seed(config.seed)
         np.random.seed(config.seed)
         torch.manual_seed(config.seed)
         runner = FoodPipelineRunner(config, status_path=status_path)
-        runner.ctx = replace(runner.ctx, proteins=proteins)
+        runner.ctx = replace(runner.ctx, proteins=proteins, **({"conditions": config.conditions} if hydrolysate else {}))
         candidates = runner.run()
-        write_ranking_report(runner, run_dir)
-        issues = write_provenance_check(candidates, proteins, run_dir)
+        issues = []
+        if not hydrolysate:  # the ranking report and the lineage check are those of the purified peptides
+            write_ranking_report(runner, run_dir)
+            issues = write_provenance_check(candidates, proteins, run_dir)
         if issues:  # a peptide whose lineage cannot be reproduced must not reach a report
             raise RuntimeError(f"provenance check failed for {len({i['peptide_id'] for i in issues})} peptide(s); first: {issues[0]['check']}: {issues[0]['detail']}")
         storage.write_text(status_path, json.dumps({"run_id": config.run_id, "status": "success", "n_final": len(candidates), "progress": 1.0, "stage": "finished"}))

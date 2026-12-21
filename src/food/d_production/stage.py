@@ -6,9 +6,9 @@ from math import prod
 
 from food.a_proteins.fasta import Substrate
 from food.a_proteins.protein import working as working_protein
-from food.b_digestion.engine import cumulative_cleavages
-from food.b_digestion.masses import avg_mass
-from food.b_digestion.settings import DEFAULT_SETTINGS, Settings, with_options
+from food.b_digestion.purified_peptide.engine import cumulative_cleavages
+from food.b_digestion.purified_peptide.masses import avg_mass
+from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS, Settings, with_options
 from food.d_production.schema import (
     INTACT,
     NEEDS_MISSED_CLEAVAGES,

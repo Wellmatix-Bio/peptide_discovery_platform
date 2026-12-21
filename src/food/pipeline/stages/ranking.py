@@ -1,4 +1,4 @@
-"""s07_food_ranking_decision: derived scores, GLP-1-gated Pareto selection, rationale, biology shortlist.
+"""food_ranking_decision: derived scores, GLP-1-gated Pareto selection, rationale, biology shortlist.
 
 Ported from Phase 1 `7. AI Screening and Ranking/run.py` (after the model stage). No weighted total: objectives are compared by Pareto dominance, each model score is
 its own objective, and an out-of-domain model does not veto a peptide. The GLP-1 gate passes a peptide the GLP-1 activity model calls active (its own label, in scope of the model);
@@ -11,7 +11,7 @@ import numpy as np
 from common.logging import get_logger
 from pipeline.base import CandidateStage, RunContext
 from food.c_discovery import settings
-from food.b_digestion.explain import explain_candidates
+from food.b_digestion.purified_peptide.explain import explain_candidates
 from food.c_discovery.ranking import ranking, shortlist
 from food.c_discovery.screening import checks
 from schemas.candidate import Candidate
@@ -104,7 +104,7 @@ def rank_pool(rows: list[dict], n_final: int, ready: set[str]) -> tuple[list[dic
 
 
 class FoodRankingDecision(CandidateStage):
-    name = "s07_food_ranking_decision"
+    name = "food_ranking_decision"
     requires = {"screening"}
     produces = {"ranking"}
 

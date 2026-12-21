@@ -22,8 +22,8 @@ def make(**kw):
 
 def test_six_fields_are_enough_and_the_rest_take_their_defaults():
     m = make()
-    assert m.measurement_id.startswith("M-") and m.recorded_at.tzinfo and m.performed_at.tzinfo and m.type is MeasurementType.purity
-    assert (m.operator, m.qc_status, m.material_type, m.n_terminus, m.c_terminus, m.version_hash) == ("unknown", "pending", "peptide", "free", "free", None)
+    assert m.measurement_id.startswith("M-") and m.recorded_at.tzinfo and m.type is MeasurementType.purity
+    assert (m.operator, m.performed_at, m.qc_status, m.material_type, m.n_terminus, m.c_terminus, m.version_hash) == (None, None, "pending", "peptide", "free", "free", None)  # operator and time are the experiment's unless given
     assert m.conditions.concentration is None and m.assay is m.replaces is m.uncertainty is None and make().measurement_id != m.measurement_id
 
 

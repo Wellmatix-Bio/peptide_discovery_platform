@@ -96,9 +96,9 @@ def test_a_food_run_starts_with_no_candidates_and_needs_no_seed_file(tmp_path):
 
 def test_a_food_run_can_enter_from_a_stage_file(tmp_path):
     c = food_candidate()
-    BoundaryWriter(str(tmp_path)).write("s03_food_digestion", [c], run_id="t1")
+    BoundaryWriter(str(tmp_path)).write("food_digestion", [c], run_id="t1")
     write_proteins(str(tmp_path), run_proteins())
-    seed = tmp_path / "candidates" / "s03_food_digestion.jsonl"
+    seed = tmp_path / "candidates" / "food_digestion.jsonl"
     (entry,) = FoodPipelineRunner(config(tmp_path, str(seed)))._load_entry_candidates()
     assert (
         entry.parents[0].protein_id == c.parents[0].protein_id

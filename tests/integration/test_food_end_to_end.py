@@ -163,22 +163,22 @@ def test_every_ranked_peptide_passes_the_provenance_check(run):
 def test_each_stage_wrote_its_candidates(run):
     _, run_dir = run
     names = [
-        "s03_food_digestion",
-        "s04_food_generation",
-        "s05_food_screening",
-        "s06_food_gut_stability",
-        "s07_food_ranking_decision",
+        "food_digestion",
+        "food_generation",
+        "food_screening",
+        "food_gut_stability",
+        "food_ranking_decision",
     ]
-    assert (run_dir / "candidates" / "food_screening_stage.jsonl").exists()
-    assert not (run_dir / "candidates" / "s07_food_ranking_decision.jsonl").exists()  # the final peptides are peptides.jsonl and peptide_origins.jsonl
+    assert (run_dir / "candidates" / "food_screening.jsonl").exists()
+    assert not (run_dir / "candidates" / "food_ranking_decision.jsonl").exists()  # the final peptides are peptides.jsonl and peptide_origins.jsonl
     assert not (run_dir / "ranking_results.jsonl").exists()  # their ranking is on each peptide
     saved = (run_dir / "peptides.jsonl").read_text(encoding="utf-8") + (run_dir / "peptide_origins.jsonl").read_text(encoding="utf-8")
     assert '"allergen_source":' not in saved and '"protein_checksum"' not in saved  # the protein facts are in the proteins, once, not on each parent
     assert (run_dir / "proteins.jsonl").exists()
     for n in (
-        "s03_food_digestion",
-        "s04_food_generation",
-        "s06_food_gut_stability",
+        "food_digestion",
+        "food_generation",
+        "food_gut_stability",
     ):  # quick to recompute: no snapshot
         assert not (run_dir / "candidates" / f"{n}.jsonl").exists(), n
     assert (run_dir / "audit_log.jsonl").exists()
@@ -215,8 +215,8 @@ def test_the_run_is_repeatable(run, tmp_path_factory):
 def test_the_ranked_peptides_carry_their_digestion_detail_and_mass_and_the_digestion_agrees_with_a_new_simulation(
     run,
 ):
-    from food.b_digestion import masses
-    from food.b_digestion.explain import explain_candidates
+    from food.b_digestion.purified_peptide import masses
+    from food.b_digestion.purified_peptide.explain import explain_candidates
 
     out, run_dir = run
     back = load_ranked_candidates(str(run_dir))  # what was saved, not what the stage holds in memory
@@ -224,7 +224,7 @@ def test_the_ranked_peptides_carry_their_digestion_detail_and_mass_and_the_diges
     designed = [
         c
         for c in load_food_candidates_jsonl(
-            str(run_dir / "candidates" / "food_screening_stage.jsonl")
+            str(run_dir / "candidates" / "food_screening.jsonl")
         )
         if c.origin_type == "SYNTHETIC_DESIGN"
     ]

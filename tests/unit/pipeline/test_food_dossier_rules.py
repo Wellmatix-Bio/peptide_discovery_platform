@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from food.b_digestion.rules import BUILTIN_ENZYMES  # noqa: E402
+from food.b_digestion.purified_peptide.rules import BUILTIN_ENZYMES  # noqa: E402
 from food.shared.dossier import pepsin_reachable_bonds  # noqa: E402
 
 

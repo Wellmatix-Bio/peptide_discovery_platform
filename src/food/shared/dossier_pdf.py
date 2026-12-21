@@ -78,7 +78,7 @@ def enzymes_text(names) -> str:
 
 def pathway_text(pathway_id: str) -> str:
     """The digestion pathway in words, from the fixed digestion settings; an unknown id is shown with its underscores removed."""
-    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 
     for pathway in DEFAULT_SETTINGS.pathways:
         if pathway.id == pathway_id:

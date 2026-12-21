@@ -20,6 +20,7 @@ dependencies = [
     "pandas>=3.0.6",
     "scikit-learn>=1.9.1",
     "scipy>=1.15",
+    "cma>=4.6",  # CMA-ES of the hydrolysate inverse design (BSD-3)
     "pymmseqs==1.2.0; sys_platform != 'win32'",  # protein clustering for the food pipeline (MIT; Linux and macOS wheels only)
     "xgboost>=3.2.0",
     "transformers>=5.18.0",

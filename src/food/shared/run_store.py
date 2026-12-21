@@ -181,7 +181,7 @@ def write_run(run_dir: str, run: FoodRun) -> None:
 
 
 def write_digestion_settings(run_dir: str, settings: dict) -> None:
-    """`settings` as `food.b_digestion.settings.Settings.to_dict` gives them: the pathways with their stages, enzymes and pH, and the missed-cleavage and length limits."""
+    """`settings` as `food.b_digestion.purified_peptide.settings.Settings.to_dict` gives them: the pathways with their stages, enzymes and pH, and the missed-cleavage and length limits."""
     storage.write_text(
         storage.join(run_dir, DIGESTION_SETTINGS_FILE), json.dumps(settings)
     )
@@ -194,7 +194,7 @@ def read_digestion_settings(run_dir: str) -> dict | None:
 
 
 def write_proteases(run_dir: str, rows: list[dict]) -> None:
-    """`rows` as `food.b_digestion.proteases.list_proteases` gives them."""
+    """`rows` as `food.b_digestion.purified_peptide.proteases.list_proteases` gives them."""
     proteases = [
         Protease(
             name=r["protease"],

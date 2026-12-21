@@ -1,4 +1,4 @@
-"""s06_food_gut_stability from the protease rules: sites per protease, gut survival as the share of bonds left uncut, no model involved."""
+"""food_gut_stability from the protease rules: sites per protease, gut survival as the share of bonds left uncut, no model involved."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from food.c_discovery import settings  # noqa: E402
-from food.b_digestion.engine import peptide_id  # noqa: E402
-from food.b_digestion.rules import BUILTIN_ENZYMES  # noqa: E402
+from food.b_digestion.purified_peptide.engine import peptide_id  # noqa: E402
+from food.b_digestion.purified_peptide.rules import BUILTIN_ENZYMES  # noqa: E402
 from food.pipeline.stages.gut_stability import (
     FoodGutStability,
     cleavage_sites,
@@ -35,7 +35,7 @@ def cand(seq: str) -> FoodPeptideCandidate:
 
 def test_pepsin_and_trypsin_use_the_digestion_rules_and_chymotrypsin_the_low_specificity_rule():
     assert set(settings.GUT_ENZYMES.values()) <= set(BUILTIN_ENZYMES)
-    from food.b_digestion.settings import DEFAULT_SETTINGS
+    from food.b_digestion.purified_peptide.settings import DEFAULT_SETTINGS
 
     used = {e for p in DEFAULT_SETTINGS.pathways for st in p.stages for e in st.enzymes}
     assert {settings.GUT_ENZYMES["pepsin"], settings.GUT_ENZYMES["trypsin"]} <= used

@@ -1,4 +1,4 @@
-"""s05_food_screening: exclusion rules, physicochemical properties and liabilities, digestion support and the allergen check, then the safety and developability models.
+"""food_screening: exclusion rules, physicochemical properties and liabilities, digestion support and the allergen check, then the safety and developability models.
 
 Ported from Phase 1 `7. AI Screening and Ranking/run.py` (stage A and the plug-in models). Peptides that break a hard rule are removed with the rule as the reason; the rest
 are cut to the best of each origin on the two cheap objectives, digestion support and the developability rule (`MODEL_POOL`: 400 digested; near-duplicates dropped) before the slow models run.
@@ -44,7 +44,7 @@ def screen_candidate(c: FoodPeptideCandidate) -> dict:
 
 
 class FoodScreening(CandidateStage):
-    name = "s05_food_screening"
+    name = "food_screening"
     requires = {"origin_type", "parents"}
     produces = {"screening", "models"}
 

@@ -1,4 +1,4 @@
-"""s03_food_digestion: proteins in the run context become FoodCandidates with every origin kept."""
+"""food_digestion: proteins in the run context become FoodCandidates with every origin kept."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from food.b_digestion import DEFAULT_SETTINGS, run  # noqa: E402
+from food.b_digestion.purified_peptide import DEFAULT_SETTINGS, run  # noqa: E402
 from food.pipeline.stages.digestion import FoodDigestion  # noqa: E402
 from food.a_proteins.protein import Protein  # noqa: E402
 from schemas.candidate import Candidate  # noqa: E402
@@ -99,7 +99,7 @@ def test_a_run_with_no_proteins_is_refused_with_a_reason():
 def test_the_stage_contract_names_what_it_produces():
     c = FoodDigestion.contract()
     assert (c["name"], c["requires"], c["produces"]) == (
-        "s03_food_digestion",
+        "food_digestion",
         [],
         ["origin_type", "parents"],
     )

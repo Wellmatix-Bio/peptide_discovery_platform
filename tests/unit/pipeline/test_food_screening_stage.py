@@ -1,4 +1,4 @@
-"""s05_food_screening: stage A fields against the Phase 1 sample, the funnel to the model stage, and models that cannot run."""
+"""food_screening: stage A fields against the Phase 1 sample, the funnel to the model stage, and models that cannot run."""
 
 from __future__ import annotations
 

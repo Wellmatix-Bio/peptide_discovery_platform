@@ -1,0 +1,34 @@
+# Copy the four worker images from the us-central1 repository to the Seoul
+# (asia-northeast3) repository. Vertex AI Custom Jobs must pull their container
+# from a registry in the same region, which is why this exists.
+#
+# Runs entirely in Cloud Build: registry-to-registry copy over the GCP backbone,
+# no local Docker and no image content travelling through this machine.
+#
+#   gcloud builds submit --no-source \
+#     --config=deploy/cloudbuild.copy-workers.yaml
+steps:
+  - name: gcr.io/go-containerregistry/gcrane:latest
+    entrypoint: /ko-app/gcrane
+    args:
+      - cp
+      - us-central1-docker.pkg.dev/project-31623d2f-3891-44aa-93a/ai-peptide-discovery-repo/worker-e2e:v5
+      - asia-northeast3-docker.pkg.dev/project-31623d2f-3891-44aa-93a/peptide-anis/worker-e2e:v5
+  - name: gcr.io/go-containerregistry/gcrane:latest
+    entrypoint: /ko-app/gcrane
+    args:
+      - cp
+      - us-central1-docker.pkg.dev/project-31623d2f-3891-44aa-93a/ai-peptide-discovery-repo/worker-metabolic:v3
+      - asia-northeast3-docker.pkg.dev/project-31623d2f-3891-44aa-93a/peptide-anis/worker-metabolic:v3
+  - name: gcr.io/go-containerregistry/gcrane:latest
+    entrypoint: /ko-app/gcrane
+    args:
+      - cp
+      - us-central1-docker.pkg.dev/project-31623d2f-3891-44aa-93a/ai-peptide-discovery-repo/worker-cosmetic:v2
+      - asia-northeast3-docker.pkg.dev/project-31623d2f-3891-44aa-93a/peptide-anis/worker-cosmetic:v2
+  - name: gcr.io/go-containerregistry/gcrane:latest
+    entrypoint: /ko-app/gcrane
+    args:
+      - cp
+      - us-central1-docker.pkg.dev/project-31623d2f-3891-44aa-93a/ai-peptide-discovery-repo/worker-immuno:v1
+      - asia-northeast3-docker.pkg.dev/project-31623d2f-3891-44aa-93a/peptide-anis/worker-immuno:v1

@@ -143,13 +143,13 @@ from schemas.stage_configs import (
 
 app = FastAPI(title="End-to-end Pipeline Job API")
 
-if DEV_MODE:
-    # Local development only: a page opened from a file or another port (the standalone studio) is cross-origin to this API.
-    # No credentials are involved, so any origin is allowed; production (DEV_MODE off) adds no CORS and stays same-origin.
+# CORS_ORIGINS (comma-separated page addresses) lets a dashboard served from another address call this API; DEV_MODE allows any origin.
+_cors_origins = ["*"] if DEV_MODE else [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
     from fastapi.middleware.cors import CORSMiddleware
 
     app.add_middleware(
-        CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+        CORSMiddleware, allow_origins=_cors_origins, allow_methods=["*"], allow_headers=["*"]
     )
 
 

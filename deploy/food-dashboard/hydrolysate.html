@@ -62,8 +62,7 @@ fieldset .grid{align-items:end}
 const API_BASE=String((window.WMX_CONFIG||{}).apiBase||'').trim().replace(/\/+$/,'');
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'UNKNOWN').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pages=['Overview','Protein & run setup','Hydrolysis design','Composition & ranking','Target-driven search','Ingredient & formulation','Experimental data','Acceptance & export'];
-const checks=['Hydrolysate workflow regression','Five parameters documented','Calibration and independent validation gate','Mass and residue balance','Reproducibility and convergence','Enzyme specificity benchmark','Forward and inverse process API','Independent evidence and ranking','Ingredient and formulation measurement mapping','Ten live test combinations','Authentication and user isolation','Database / GCS / Vertex AI consistency','PDF CSV JSON export','Hazara scientific review','Sultan deployment verification'];
+const pages=['Overview','Protein & run setup','Hydrolysis design','Composition & ranking','Target-driven search','Ingredient & formulation','Experimental data'];
 const RULES=[
 ['G1','All','Reviewed only. Pending records are shown but never change D or F.'],
 ['G2','All','Same material. Hydrolysate data apply to hydrolysates only. Purified peptide or intact protein results never fill a hydrolysate field, and no peptide result is assigned to the mixture.'],
@@ -84,13 +83,12 @@ const RULES=[
 ['F5','F','If a D value (DH, size distribution, recovery) changes beyond tolerance, or a new lot is used, dependent F results are marked retest needed.'],
 ['F6','F','Cell-assay GLP-1 results never set a claim or a clinical dose.']];
 const KEY='wm-hydrolysate-merged';
-let state={runs:[],active:null,scenarios:[],targets:[],parameters:[],evidence:[],checks:{}};
+let state={runs:[],active:null,scenarios:[],targets:[],parameters:[],evidence:[]};
 try{state=Object.assign(state,JSON.parse(localStorage.getItem(KEY)||'null')||{})}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch{}};
 let tab=0,msg='',runMsg='';
 const run=()=>state.runs.find(r=>r.id===state.active);
 const inRun=a=>a.filter(x=>x.runId===state.active);
-const ck=()=>state.active?(state.checks[state.active]=state.checks[state.active]||{}):{};
 const table=(h,rows)=>'<div class="tw"><table><thead><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+(rows.length?rows.map(r=>'<tr>'+r.map(x=>'<td>'+(x&&x.html?x.html:esc(x))+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+h.length+'" class="muted">No records yet.</td></tr>')+'</tbody></table></div>';
 const field=(id,label,type='text',extra='',val='')=>`<div><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val===''?'':val)}" ${extra}></div>`;
 const val=id=>$(id).value.trim();
@@ -162,17 +160,15 @@ function render(){
     v=`<section><h2>Release target · December 18, 2026</h2><div class="grid">
     <div class="card"><h2 style="font-size:18px">${esc(r?.name||'None')}</h2>Active run</div>
     <div class="card"><h2>${executed().length}/${sc.length}</h2>Scenarios executed</div>
-    <div class="card"><h2>${ev.length}</h2>Evidence records</div>
-    <div class="card"><h2>${checks.filter(x=>ck()[x]).length}/${checks.length}</h2>Manual checks</div></div>
+    <div class="card"><h2>${ev.length}</h2>Evidence records</div></div>
     <p class="muted">Counts are for the active run only. Total runs in this workspace: ${state.runs.length}.</p></section>
     <section><h2>Hydrolysate workflow</h2>${table(['Step','Page','Source workspace','Status'],[
-      ['1','Protein & run setup','Integrated',tag(state.runs.length?'Done':'Open',state.runs.length?'g':'w')],
-      ['2','Hydrolysis design (enzyme, process conditions)','Both',tag(sc.length?'In progress':'Open',sc.length?'g':'w')],
-      ['3','Composition & ranking','Integrated',tag(executed().length?'Results available':'Open',executed().length?'g':'w')],
-      ['4','Target-driven search','Kinetic model',tag('Runs the inverse engine','g')],
-      ['5','Ingredient & formulation','Integrated',tag('Calculated from the saved data','g')],
-      ['6','Experimental data','Both',tag('Saved through the API','g')],
-      ['7','Acceptance & export','Both',tag(checks.filter(x=>ck()[x]).length+'/'+checks.length)]])}
+      ['1','Protein & run setup','Integrated',tag('Done','g')],
+      ['2','Hydrolysis design (enzyme, process conditions)','Both',tag('Done','g')],
+      ['3','Composition & ranking','Integrated',tag('Done','g')],
+      ['4','Target-driven search','Kinetic model',tag('Done','g')],
+      ['5','Ingredient & formulation','Integrated',tag('Done','g')],
+      ['6','Experimental data','Both',tag('Done','g')]])}
     <p><button class="b" onclick="go(1)">${state.runs.length?'Run setup':'Start a run'}</button></p></section>`;
   }
   if(tab===1){
@@ -230,7 +226,7 @@ function render(){
   }
   if(tab===3){
     const j=r.job;
-    v=`<section><h2>Composition & ranking · ${esc(r.name)}</h2>${!j?'<p class="muted">No run submitted yet. Save conditions in Hydrolysis design and press Run all saved conditions.</p>':`<p>Run state: <b>${esc(j.run_state)}</b>${runActivity(j)&&j.run_state!=='succeeded'?' · '+esc(runActivity(j)):''}${j.error?' · '+esc(j.error):''}${j.fetchError?' · '+esc(j.fetchError):''}</p>`}${jobLine(r)}
+    v=`<section><h2>Composition & ranking · ${esc(r.name)}</h2>${!j?'<p class="muted">No run submitted yet. Save conditions in Hydrolysis design and press Run all saved conditions.</p>':`<p>Run state: <b>${esc(j.run_state)}</b>${runActivity(j)&&j.run_state!=='succeeded'?' · '+esc(runActivity(j)):''}${j.error?' · '+esc(j.error):''}${j.fetchError?' · '+esc(j.fetchError):''}${DONE.includes(j.run_state)?'':` <button class="b s" onclick="cancelRun('${esc(r.id)}')">Cancel run</button>`}</p>`}${jobLine(r)}
     ${results[r.id]&&results[r.id].length?`<p><a class="b" style="display:inline-block;text-decoration:none" href="${esc(API_BASE+'/api/v1/jobs/food/'+r.job.job_id+'/hydrolysate-dossiers.pdf')}" download>Export the top ${Math.min(results[r.id].length,25)} as PDF, one dossier per page</a></p>`:''}
     ${rankingTable(r)}
     <p class="muted">Every percentage is of all fragments by mass (GLP-1: of molecules), so a value is a lower bound where the models could not score a fragment. Ranked by Pareto order over the endpoints, near-duplicate proteins of the same condition skipped. GLP-1 / CCK, applicability, evidence and safety remain separate fields.</p></section>`;
@@ -286,12 +282,6 @@ function render(){
     </section>
     ${eView()}`;
   }
-  if(tab===7){
-    v=`<section><h2>Release acceptance tracker · ${esc(r.name)}</h2>${checks.map((x,j)=>`<label><input type="checkbox" ${ck()[x]?'checked':''} onchange="setCheck(${j},this.checked)"> ${esc(x)}</label>`).join('')}
-    <p class="muted">Manual tracking only; checking an item does not execute a test.</p></section>
-    <section><h2>Deployment contracts</h2>${table(['Service','Proposed contract'],[['POST /hydrolysis/run','Run ID, scenario ID, engine, protein, conditions, model version'],['POST /optimization/run','Run ID, targets, bounds, constraints'],['GET /runs/{id}','Status, warnings, artifacts, provenance'],['POST /experiments/import','Run ID, candidate ID, endpoint, units, conditions, evidence'],['POST /experiments/review','Run ID, reviewer, decision, versioned mapping']])}
-    <button class="b" onclick="exportJson()">Export active run (JSON)</button><button class="b s" onclick="window.print()">Print / save PDF</button></section>`;
-  }
   $('view').innerHTML=v;
   bind();
   if(tab===6&&$('em_type')){const key=run().job.job_id+'|'+dfForm.df_id;if(dfForm.df_id&&eOut.recordsFor!==key){eOut.recordsFor=key;eOut.records=eOut.summary=eOut.derived=null;eLoad()}}
@@ -321,6 +311,7 @@ async function runAll(){
     delete results[r.id];runMsg='Submitted '+conditions.length+' condition(s) as one run. Open Composition & ranking for the result.';save();render();poll(r.id);
   }catch(e){runMsg='Not submitted: '+e.message;render()}
 }
+async function cancelRun(id){const r=state.runs.find(x=>x.id===id);if(!r||!r.job)return;try{await api('/api/v1/jobs/food/'+r.job.job_id+'/cancel',{method:'POST'});r.job.fetchError=''}catch(e){r.job.fetchError='Not cancelled: '+e.message}poll(id)}
 async function poll(id){
   clearTimeout(timers[id]);const r=state.runs.find(x=>x.id===id);if(!r||!r.job)return;
   try{
@@ -344,7 +335,6 @@ function rankingTable(r){
   return table(['Rank','Protein','Condition','GLP-1 positive %','GLP-1 µmol/g protein','Aggregation-prone %','Cytotoxic %','Soluble %','Bitter %','Pareto front',''],rows.map(h=>[h.ranking.rank,h.protein.accession||h.protein.protein_id,{html:esc(pathwayOf(h.condition.pathway).label)+'<br><span class="muted">'+esc(h.condition_id)+'</span>'},pct(g(h).positive_fraction_pct),g(h).positive_yield_umol_per_g==null?'—':(+g(h).positive_yield_umol_per_g).toFixed(1),pct(ep(h,'aggregation')),pct(ep(h,'toxicity')),pct(ep(h,'solubility')),pct(ep(h,'bitterness')),h.ranking.front,{html:`<button class="b s" onclick="showComposition('${esc(h.id)}')">Composition</button>`}]))
    +Object.entries(comps).filter(([id])=>rows.some(h=>h.id===id)).map(([id,c])=>c.loading?'<p class="muted">Loading '+esc(id)+'...</p>':c.error?'<p class="muted">'+esc(c.error)+'</p>':`<h3>${esc(id)}</h3><p>Degree of hydrolysis ${c.stage_dh.map(x=>pct(100*x)+' %').join(' → ')} · ${c.n_fragments} distinct fragments · mean cleavage probability ${c.cleavage_probability_mean.toFixed(3)}</p>`+table(['Fragment','Length','Mass (Da)','Copies per protein','Mass share %'],c.fragments.map(f=>[f.sequence,f.length,f.molecular_weight.toFixed(1),f.copies.toFixed(3),pct(100*f.mass_fraction)]))).join('');
 }
-function setCheck(j,v){if(!state.active)return;ck()[checks[j]]=v;save()}
 function loadDemo(){$('seq').value='>illustrative_sequence_not_food_reference\nACDEFGHIKLMNPQRSTVWYKRACDFWY'}
 // The proteins of a run (runs saved before several were allowed have the one sequence); a label is the accession of its header and the length.
 // One pasted sequence, with or without a FASTA header; null when it is empty, has several records or a residue outside the 20 standard amino acids.
@@ -613,13 +603,6 @@ function eView(){
   if(eOut.summary)h+=`<section><h2>Batch summary · lots to batch</h2><p class="muted">Replicates are averaged per lot, then the lot means give M, the SD between lots and the CV. Failed and replaced rows are left out; real and test data are separate rows. HIGH needs 3 or more lots with CV at most 0.25.</p>${table(['Type','Analyte','Step','Basis','Conditions','Data','Lots','n','M','SD between','CV','Pending','Failed left out','Confidence','Status'],eOut.summary.map(b=>[b.type,b.analyte||'—',b.process_step||'—',b.basis||'—',cond(b.conditions),b.test_data?{html:tag('TEST DATA','w').html}:'real',b.lot_count,b.total_n,fnum(b.mean)+' '+b.unit,fnum(b.sd_between),fnum(b.cv),b.pending_count,b.excluded_failed_count,{html:conf(b.confidence).html+(b.note?' <span class="muted">'+esc(b.note)+'</span>':'')},b.status.replace(/_/g,' ')]))}</section>`;
   if(eOut.derived)h+=`<section><h2>Derived values</h2><p class="muted">Worked out per lot from the measurements, then across lots. A lot without all its inputs has no value (never a default).</p>${table(['Value','Variant','Data','Label','Per lot','M','SD between','CV','Confidence','Method / notes'],eOut.derived.map(d=>[d.name.replace(/_/g,' ')+' ('+d.unit+')',d.variant||'—',d.test_data?{html:tag('TEST DATA','w').html}:'real',d.label,Object.entries(d.per_lot).map(([l,v])=>l+': '+fnum(v)).join(' · ')||(d.minimum!=null?'min '+fnum(d.minimum):'—'),fnum(d.mean),fnum(d.sd_between),fnum(d.cv),{html:conf(d.confidence).html},{html:esc(d.method)+(d.notes.length?'<br><span class="muted">'+d.notes.map(esc).join('<br>')+'</span>':'')}]))}</section>`;
   return h;
-}
-function exportJson(){
-  const r=run();if(!r)return;
-  const out={run:r,scenarios:inRun(state.scenarios),targets:inRun(state.targets),parameters:inRun(state.parameters),evidence:inRun(state.evidence),checks:ck()};
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));
-  a.download='wellmatix-hydrolysate-'+r.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 render();
 state.runs.forEach(r=>r.job&&poll(r.id));

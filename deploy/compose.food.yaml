@@ -1,11 +1,13 @@
-# The food dashboard and its API on this computer. Run from the repository root:
+# The food dashboard and its API; jobs run on Vertex AI with the worker-food image. From the repository root:
 #
-#   docker compose -f deploy/compose.food.yaml up -d --build
+#   docker compose -f deploy/compose.food.yaml --env-file deploy/.env up -d --build
 #
-# Dashboard: http://localhost:8080   API: http://localhost:8001 (the page in your browser calls it directly; DEV_MODE allows that origin).
-# Set WEIGHTS_DIR to the folder that holds the model weights (esm2_t30_150M, allergenicity_predictor_v1, ...); it is mounted read-only and never copied into an image.
-# This is a local stack: the API has no authentication and DEV_MODE runs jobs inside its own container, so do not publish it beyond this computer.
-# (deploy/compose.yaml is the production stack; it publishes only the web container.)
+# Required in the environment or in deploy/.env (gitignored): VERTEX_CLOUD_PROJECT, VERTEX_ARTIFACTS_DIR (gs://...), VERTEX_MODEL_STORE (gs://...), WORKER_FOOD_IMAGE_URI, WORKER_SERVICE_ACCOUNT.
+# Optional: VERTEX_LOCATION, MACHINE_TYPE, ACCELERATOR_TYPE, ACCELERATOR_COUNT, API_PORT, DASHBOARD_PORT.
+# On another machine set PUBLIC_API_URL and PUBLIC_DASHBOARD_URL to the addresses the browser uses.
+# Credentials: on a Google Cloud VM nothing more. Elsewhere set GOOGLE_CREDENTIALS_FILE to a service-account key (Vertex AI User, Storage access) readable by API_UID, and GOOGLE_APPLICATION_CREDENTIALS=/secrets/credentials.json.
+# Local runs instead of Vertex: in deploy/.env set DEV_MODE=true and VERTEX_ARTIFACTS_DIR=/app/artifacts (and WEIGHTS_DIR if the weights are not in the default folder). Set DEV_MODE=false and the gs:// path again to go back to Vertex.
+# The API has no authentication: keep it on a trusted network.
 
 name: wellmatix-food
 
@@ -14,25 +16,39 @@ services:
     build:
       context: ..
       dockerfile: deploy/food-api.Dockerfile
+    user: "${API_UID:-10001}"
     environment:
-      DEV_MODE: "true"
+      DEV_MODE: ${DEV_MODE:-false}  # true: the pipeline runs inside this container with the local weights; false: jobs go to Vertex AI
+      CORS_ORIGINS: ${PUBLIC_DASHBOARD_URL:-http://localhost:${DASHBOARD_PORT:-8080}}
       FOOD_LIBRARY_DIR: ""  # empty: the library copy bundled in the image
-      VERTEX_ARTIFACTS_DIR: /app/artifacts
+      VERTEX_CLOUD_PROJECT: ${VERTEX_CLOUD_PROJECT:?set in deploy/.env}
+      VERTEX_LOCATION: ${VERTEX_LOCATION:-us-central1}
+      VERTEX_ARTIFACTS_DIR: ${VERTEX_ARTIFACTS_DIR:?set in deploy/.env}
+      VERTEX_MODEL_STORE: ${VERTEX_MODEL_STORE:?set in deploy/.env}
+      WORKER_FOOD_IMAGE_URI: ${WORKER_FOOD_IMAGE_URI:?set in deploy/.env}
+      WORKER_SERVICE_ACCOUNT: ${WORKER_SERVICE_ACCOUNT:?set in deploy/.env}
+      MACHINE_TYPE: ${MACHINE_TYPE:-n1-standard-8}
+      ACCELERATOR_TYPE: ${ACCELERATOR_TYPE:-NVIDIA_TESLA_T4}
+      ACCELERATOR_COUNT: ${ACCELERATOR_COUNT:-1}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
     ports: ["${API_PORT:-8001}:8080"]
     volumes:
+      # Off Google Cloud: a service-account key readable by API_UID, mounted at /secrets/credentials.json. On a Google Cloud VM leave GOOGLE_CREDENTIALS_FILE empty.
+      - ${GOOGLE_CREDENTIALS_FILE:-/dev/null}:/secrets/credentials.json:ro
+      # Local runs (DEV_MODE=true): the model weights and a folder for the run files. Unused when jobs go to Vertex.
       - type: bind
         source: ${WEIGHTS_DIR:-D:/AI Peptide Discovery Platform/Models/model_weights}
         target: /app/model_store/model_weights
         read_only: true
         bind:
-          create_host_path: false  # a wrong WEIGHTS_DIR must fail, not mount an empty folder
+          create_host_path: true
       - food_runs:/app/artifacts
 
   dashboard:
     build:
       context: ./food-dashboard
     environment:
-      WMX_API_BASE_URL: http://localhost:${API_PORT:-8001}
+      WMX_API_BASE_URL: ${PUBLIC_API_URL:-http://localhost:8001}
     ports: ["${DASHBOARD_PORT:-8080}:80"]
     depends_on:
       api:

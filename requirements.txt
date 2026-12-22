@@ -15,7 +15,7 @@ numpy>=2.4.6,<3
 pandas>=3.0.6,<4
 scikit-learn>=1.9.1,<2
 xgboost>=3.2.0,<4
-transformers==5.18.0
+transformers==5.25.0
 peft>=0.21.2,<1
 accelerate>=1,<2
 bitsandbytes>=0.50.2,<1

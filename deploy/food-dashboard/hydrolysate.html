@@ -31,6 +31,8 @@ td,th{text-align:left;padding:9px;border-bottom:1px solid #dce6e9;vertical-align
 th{background:#edf4f5}
 .notice{background:#fff4db;padding:12px;border-radius:8px;color:#78551b;margin-bottom:8px}
 .muted{color:#607780}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #c5d2d8;border-top-color:#1f6f8b;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
 .tag{display:inline-block;padding:3px 9px;border-radius:12px;font-size:12px;background:#e1f1ef;color:#17645f}
 .tag.w{background:#fff4db;color:#78551b}
 .tag.r{background:#fce8e8;color:#9c2735}
@@ -322,18 +324,25 @@ async function poll(id){
   if((tab===0||tab===3)&&state.active===id)render();
   if(!DONE.includes(r.job.run_state))timers[id]=setTimeout(()=>poll(id),3000);
 }
-async function showComposition(hid){
-  const r=run();comps[hid]={loading:true};render();
-  try{comps[hid]=await api('/api/v1/jobs/food/'+r.job.job_id+'/hydrolysates/'+encodeURIComponent(hid)+'/composition?limit=15')}catch(e){comps[hid]={error:e.message}}
+async function loadComposition(hid){
+  const r=run();comps[hid]={open:true,loading:true};render();
+  try{comps[hid]={open:true,data:await api('/api/v1/jobs/food/'+r.job.job_id+'/hydrolysates/'+encodeURIComponent(hid)+'/composition?limit=15')}}catch(e){comps[hid]={open:true,error:e.message}}
   render();
+}
+// Composition button: collapse when open, reopen from the loaded data, otherwise load it.
+function showComposition(hid){
+  const c=comps[hid];
+  if(c&&c.open){c.open=false;render()}
+  else if(c&&c.data){c.open=true;render()}
+  else loadComposition(hid);
 }
 const pct=x=>x==null?'—':(+x).toFixed(1);
 function rankingTable(r){
   const rows=results[r.id];
   if(!rows)return '';
   const ep=(h,k)=>h.endpoints.summaries[k].mass_fraction_pct,g=h=>h.endpoints.glp1_activity;
-  return table(['Rank','Protein','Condition','GLP-1 positive %','GLP-1 µmol/g protein','Aggregation-prone %','Cytotoxic %','Soluble %','Bitter %','Pareto front',''],rows.map(h=>[h.ranking.rank,h.protein.accession||h.protein.protein_id,{html:esc(pathwayOf(h.condition.pathway).label)+'<br><span class="muted">'+esc(h.condition_id)+'</span>'},pct(g(h).positive_fraction_pct),g(h).positive_yield_umol_per_g==null?'—':(+g(h).positive_yield_umol_per_g).toFixed(1),pct(ep(h,'aggregation')),pct(ep(h,'toxicity')),pct(ep(h,'solubility')),pct(ep(h,'bitterness')),h.ranking.front,{html:`<button class="b s" onclick="showComposition('${esc(h.id)}')">Composition</button>`}]))
-   +Object.entries(comps).filter(([id])=>rows.some(h=>h.id===id)).map(([id,c])=>c.loading?'<p class="muted">Loading '+esc(id)+'...</p>':c.error?'<p class="muted">'+esc(c.error)+'</p>':`<h3>${esc(id)}</h3><p>Degree of hydrolysis ${c.stage_dh.map(x=>pct(100*x)+' %').join(' → ')} · ${c.n_fragments} distinct fragments · mean cleavage probability ${c.cleavage_probability_mean.toFixed(3)}</p>`+table(['Fragment','Length','Mass (Da)','Copies per protein','Mass share %'],c.fragments.map(f=>[f.sequence,f.length,f.molecular_weight.toFixed(1),f.copies.toFixed(3),pct(100*f.mass_fraction)]))).join('');
+  return table(['Rank','Protein','Condition','GLP-1 positive %','GLP-1 µmol/g protein','Aggregation-prone %','Cytotoxic %','Soluble %','Bitter %','Pareto front',''],rows.map(h=>[h.ranking.rank,h.protein.accession||h.protein.protein_id,{html:esc(pathwayOf(h.condition.pathway).label)+'<br><span class="muted">'+esc(h.condition_id)+'</span>'},pct(g(h).positive_fraction_pct),g(h).positive_yield_umol_per_g==null?'—':(+g(h).positive_yield_umol_per_g).toFixed(1),pct(ep(h,'aggregation')),pct(ep(h,'toxicity')),pct(ep(h,'solubility')),pct(ep(h,'bitterness')),h.ranking.front,{html:`<button class="b s" onclick="showComposition('${esc(h.id)}')">${comps[h.id]&&comps[h.id].open?'Collapse':'Composition'}</button>`}]))
+   +Object.entries(comps).filter(([id,c])=>c.open&&rows.some(h=>h.id===id)).map(([id,c0])=>{const c=c0.data;return c0.loading?'<p class="muted"><span class="spin"></span>Loading composition of '+esc(id)+'...</p>':c0.error?'<p class="muted">Could not load composition of '+esc(id)+': '+esc(c0.error)+` <button class="b s" onclick="loadComposition('${esc(id)}')">Retry</button></p>`:`<h3>${esc(id)}</h3><p>Degree of hydrolysis ${c.stage_dh.map(x=>pct(100*x)+' %').join(' → ')} · ${c.n_fragments} distinct fragments · mean cleavage probability ${c.cleavage_probability_mean.toFixed(3)}</p>`+table(['Fragment','Length','Mass (Da)','Copies per protein','Mass share %'],c.fragments.map(f=>[f.sequence,f.length,f.molecular_weight.toFixed(1),f.copies.toFixed(3),pct(100*f.mass_fraction)]))}).join('');
 }
 function loadDemo(){$('seq').value='>illustrative_sequence_not_food_reference\nACDEFGHIKLMNPQRSTVWYKRACDFWY'}
 // The proteins of a run (runs saved before several were allowed have the one sequence); a label is the accession of its header and the length.

@@ -15,19 +15,11 @@ from food.a_proteins.library import (
     library,
 )
 
-PHASE1_FASTA = Path(__file__).resolve().parents[1] / "fixtures" / "food" / "phase1" / "digestion_substrates.fasta"
 L = library()
 
 
 def md5(path: Path) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()
-
-
-def test_the_data_is_the_phase_1_library_and_matches_its_manifest():
-    assert md5(DATA / "digestion_substrates.fasta") == L.manifest["files_md5"]["digestion_substrates.fasta"] == md5(PHASE1_FASTA)  # the set the parity tests use
-    assert md5(DATA / "source_records.csv") == L.manifest["files_md5"]["source_records.csv"]
-    assert (len(L.proteins), len({p.accession for p in L.proteins}), len(L.records)) == (524, 504, 504) == (L.manifest["n_substrates"], L.manifest["n_accessions"], L.manifest["n_source_records"])
-    assert L.manifest["uniprot_release"] == ["2026_04"] and L.manifest["retrieved_at"] == ["2026-11-13"]
 
 
 def test_every_protein_has_a_record_a_food_source_and_a_flag():

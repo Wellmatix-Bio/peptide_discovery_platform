@@ -263,6 +263,21 @@ def test_a_series_without_enough_viable_concentrations_or_without_controls_gives
     assert all(d["per_lot"].get("L4") is None for d in derived(client, "effective_concentration"))  # no controls: no value
 
 
+def test_an_ec50_outside_the_tested_range_or_from_a_flat_series_is_not_accepted(client):
+    post(client, glp1_series("L1", ec=500.0, replicates=3))  # the curve half-way point lies far beyond the 0.5 to 40 mg/mL tested
+    got = assess(client, lot_id="L1").json()["potency"]["effective_concentration"]
+    assert got["derivation"] == "minimum_effective_concentration" and got["measured"]["mean"] == 40  # only the top concentration reaches 1.5 x the vehicle (the readings rise from 10 to 16.7)
+    post(client, glp1_series("L2", replicates=3, response=lambda c: 10.1))
+    got = assess(client, lot_id="L2").json()["potency"]["effective_concentration"]
+    assert got["measured"]["mean"] is None and "no response" in got["why_not"]
+
+
+def test_the_minimum_effective_concentration_needs_one_and_a_half_times_the_vehicle(client):
+    series = {1: 10.1, 5: 12.5, 25: 40.0}  # vehicle mean 10.1: 5 mg/mL is significant but only 1.24 x
+    post(client, glp1_series("L1", concentrations=(1, 5, 25), replicates=3, response=lambda c: series[c]))
+    assert derived(client, "effective_concentration")[0]["per_lot"]["L1"] == 25
+
+
 def test_marker_retention_is_the_content_after_digestion_over_the_content_before(client):
     post(client, {"measurements": [
         m("L1", "marker_content", 12, "mg/g", analyte=MARKER, basis="dry", conditions={"digestion_state": "before"}),
@@ -332,6 +347,20 @@ def test_the_yield_chain_balance_composition_potency_and_cost_follow_the_measure
     assert cost["scope"] == "materials cost only (protein + enzyme)" and cost["protein"]["value"] == pytest.approx(10)
     assert cost["enzyme_mass_g"]["value"] == pytest.approx(0.03) and cost["enzyme"]["value"] == pytest.approx(6) and cost["total"]["value"] == pytest.approx(16)
     assert cost["per_g_dry_ingredient"]["value"] == pytest.approx(16 / 0.72) and cost["per_effective_dose"]["value"] == pytest.approx(2 * 16 / 0.72)
+
+
+def test_the_marker_content_is_the_one_before_digestion_and_the_cost_per_dose_needs_an_effective_concentration(client):
+    post(client, {"measurements": [
+        m("L1", "marker_content", 12, "mg/g", analyte=MARKER, basis="dry", conditions={"digestion_state": "before"}),
+        m("L1", "marker_content", 3, "mg/g", analyte=MARKER, basis="dry", conditions={"digestion_state": "after"}),
+    ]})
+    record_lot = lot_measurements("L1")[:-1]  # the lot's other measurements, without its own marker row
+    post(client, {"measurements": record_lot, "kind": "hydrolysis_run"})
+    plist(client, "L1", [(MARKER, 60.0), ("LQSGK", 40.0)])
+    body = assess(client, potency_spec="marker_peptide", marker_peptide=MARKER).json()
+    assert body["potency"]["value"]["value"] == 12 and not [n for n in body["notes"] if n.startswith("marker_content")]
+    assert body["cost"]["per_g_dry_ingredient"]["value"] is not None and body["cost"]["per_effective_dose"]["value"] is None  # no GLP-1 series: no effective concentration
+    assert "cost per effective dose: no effective concentration" in body["notes"]
 
 
 def test_what_is_not_measured_is_unknown_and_an_estimate_is_labelled_assumed(client):
@@ -478,8 +507,15 @@ def test_confidence_follows_the_lot_count_of_module_d(client):
         post(client, {"measurements": [m(lot, "water_activity", 0.4 * scale, "unitless")]})
         assert row(formulate(client), "water_activity", "powder_sachet")["confidence"] == {"L1": "LOW", "L2": "MEDIUM", "L3": "HIGH"}[lot]
     post(client, {"measurements": [m("L4", "water_activity", 0.9, "unitless")]})
-    assert row(formulate(client), "water_activity", "powder_sachet")["confidence"] == "MEDIUM"  # four lots that do not agree
-    assert row(formulate(client), "water_activity", "powder_sachet")["n_lots"] == 4
+    four = row(formulate(client), "water_activity", "powder_sachet")  # four lots that do not agree: LOW, flagged, asks for a repeat (Module E's rule)
+    assert (four["confidence"], four["status"], four["test_needed"], four["n_lots"]) == ("LOW", "flagged", "repeat the measurement", 4)
+
+
+def test_a_rows_own_replicates_do_not_flag_it_only_the_spread_between_lots_does(client):
+    for lot in ("L1", "L2", "L3"):
+        post(client, {"measurements": [m(lot, "turbidity", v, "NTU", product_form="ready_to_drink", qc_status="passed") for v in (7.0, 10.0, 13.0)]})  # replicates scatter by 0.3, the lots do not
+    turbidity = row(formulate(client), "turbidity", "ready_to_drink")
+    assert turbidity["spread"] > 0.25 and (turbidity["confidence"], turbidity["status"], turbidity["test_needed"]) == ("HIGH", "measured", None)
 
 
 def test_marker_survival_and_the_fingerprint_shift_after_simulated_digestion_are_derived(client):

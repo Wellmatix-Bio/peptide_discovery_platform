@@ -26,6 +26,7 @@ from food.shared.module_entities import Protein as ProteinEntity  # noqa: E402
 from food.shared.io import load_food_candidates_jsonl, load_ranked_candidates  # noqa: E402
 from food.shared.run_store import write_proteins  # noqa: E402
 from food.a_proteins.fasta import read_fasta  # noqa: E402
+from food.a_proteins.library import BUNDLED_DATA  # noqa: E402
 from food.a_proteins.protein import Protein  # noqa: E402
 from food.pipeline.stages.ranking import FoodRankingDecision  # noqa: E402
 from food.pipeline.runner import FoodPipelineRunner  # noqa: E402
@@ -34,7 +35,6 @@ from food.pipeline.stages.screening import FoodScreening  # noqa: E402
 from food.shared.candidate import FoodPeptideCandidate  # noqa: E402
 from schemas.run_config import RunConfig  # noqa: E402
 
-FIX = Path(__file__).resolve().parents[1] / "fixtures" / "food" / "phase1"
 
 
 class FakeModel:
@@ -76,7 +76,7 @@ STAGES = [
 
 
 def make_proteins():
-    subs, _ = read_fasta(FIX / "digestion_substrates.fasta")
+    subs, _ = read_fasta(BUNDLED_DATA / "digestion_substrates.fasta")
     return [
         Protein(**vars(s), allergen_source=(i % 2 == 0))
         for i, s in enumerate(subs[:25])

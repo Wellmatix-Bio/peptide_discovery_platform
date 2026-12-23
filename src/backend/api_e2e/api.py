@@ -13,18 +13,18 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any, Literal, Union
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, Response
+from typing import Annotated, Literal, Union
+from fastapi import FastAPI, HTTPException
 from google.api_core.exceptions import (
-    FailedPrecondition,
+    Cancelled,
     GoogleAPICallError,
-    InvalidArgument,
     NotFound,
-    PermissionDenied,
-    Unauthenticated,
+    ServerError,
 )
 from google.auth.exceptions import GoogleAuthError
+from typing import Any
+from fastapi import Query
+from fastapi.responses import HTMLResponse, Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -295,6 +295,24 @@ def job_name(job_id):
 def create_job(request: CreateJobRequest):
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
     artifacts = required("VERTEX_ARTIFACTS_DIR")
+    staging_dir = storage.join(artifacts, "requests", request.request_id)
+    staging_config_path = storage.join(staging_dir, "config.json")
+    claim_path = storage.join(staging_dir, "claim")  # apart from the config: the worker waits for the config to not exist yet, and cannot read a marker
+
+   
+    def staged_job() -> str | None:
+        if not storage.exists(staging_config_path):
+            return None
+        try:
+            return f"{parent}/customJobs/{json.loads(storage.read_text(staging_config_path))['run_id']}"
+        except (ValueError, KeyError):
+            return None  # unreadable: no job name to return yet
+
+    fingerprint = _fingerprint(request.pipeline, request.stages.model_dump())
+    _same_request(_read_claim(claim_path)[0], fingerprint)
+    if (name := staged_job()) is not None:
+        return CreateJobResponse(request_id=request.request_id, job_id=name, result_path=storage.join(artifacts, "runs", name.rsplit("/", 1)[-1]))
+
     models = required("VERTEX_MODEL_STORE")
     # Each pipeline has its own seed file; the request cannot choose it.
     seeds = required(
@@ -303,8 +321,6 @@ def create_job(request: CreateJobRequest):
             "cosmetic": "SEED_CANDIDATES_FILE_COSMETIC",
         }.get(request.pipeline, "SEED_CANDIDATES_FILE")
     )
-    metabolic = request.pipeline == "metabolic"
-    cosmetic = request.pipeline == "cosmetic"
     image = required(
         {
             "metabolic": "WORKER_METABOLIC_IMAGE_URI",
@@ -322,39 +338,6 @@ def create_job(request: CreateJobRequest):
         raise HTTPException(
             503, "Artifacts, model store, and seed FASTA must use gs:// paths"
         )
-    # request_key = hashlib.sha256(request.request_id.encode()).hexdigest()
-    staging_dir = storage.join(artifacts, "requests", request.request_id)
-    staging_config_path = storage.join(staging_dir, "config.json")
-
-    # A RETRY RETURNS THE JOB THE FIRST ATTEMPT STARTED. It must not start a second one.
-    #
-    # Every job for a request_id is launched with `--config <staging_config_path>` -- one path,
-    # shared by every attempt -- and the worker waits up to 120s for that file to appear. So a
-    # second create overwrote it with the second run's config, and the first job, if it had not
-    # read the file yet, then picked up the SECOND run's config: two paid GPU jobs writing their
-    # results into one run directory, with the first run's own directory left empty forever.
-    #
-    # shortcut: this is read-then-write, so two creates racing inside the same instant can both
-    # still pass. Upgrade to a GCS precondition write (ifGenerationMatch=0) on the staging config
-    # if that is ever observed; the window here is the width of one GCS write.
-    if storage.exists(staging_config_path):
-        try:
-            previous = json.loads(storage.read_text(staging_config_path))
-            run_id = previous["run_id"]
-        except Exception:
-            # Unreadable or half-written: there is no job name to return, so fall through and
-            # create one. Logged because it is the only path that can still double-submit.
-            logging.exception(
-                "Staging config %s exists but could not be read; treating %s as a new request",
-                staging_config_path,
-                request.request_id,
-            )
-        else:
-            return CreateJobResponse(
-                request_id=request.request_id,
-                job_id=f"{parent}/customJobs/{run_id}",
-                result_path=storage.join(artifacts, "runs", run_id),
-            )
     try:
         brief_stage = {
             "metabolic": "s01_metabolic_therapeutic_product_brief",
@@ -381,6 +364,7 @@ def create_job(request: CreateJobRequest):
             "service": "battery-ai",
             "pipeline": request.pipeline.replace("_", "-"),
             "request-id": _label_value(request.request_id),
+            "request-key": _request_key(request.request_id),
         },
         "job_spec": {
             "service_account": service_account,
@@ -416,8 +400,8 @@ def create_job(request: CreateJobRequest):
     }
     try:
         client = job_client()
-        job = client.create_custom_job(parent=parent, custom_job=custom_job)
-        job_id = job.name.rsplit("/", 1)[-1]
+        job_name = _start_job(client, parent, custom_job["labels"]["pipeline"], request.request_id, custom_job, claim_path, fingerprint, staged_job)
+        job_id = job_name.rsplit("/", 1)[-1]
         config.run_id = job_id
         result_path = storage.join(artifacts, "runs", job_id)
         config_path = storage.join(result_path, "config.json")
@@ -427,21 +411,18 @@ def create_job(request: CreateJobRequest):
             storage.write_text(staging_config_path, body)
         except Exception as exc:
             try:
-                client.cancel_custom_job(name=job.name, timeout=30)
+                client.cancel_custom_job(name=job_name, timeout=30)
             except Exception:
-                logging.exception(
-                    "Could not cancel job %s after config upload failed", job.name
-                )
-            raise HTTPException(
-                502, f"Config upload failed for {job.name}; cancellation requested"
-            ) from exc
+                logging.exception("Could not cancel job %s after config upload failed", job_name)
+            # The claim keeps the job's name, so the same request sent again names this job rather than starting another.
+            raise HTTPException(502, f"Config upload failed for {job_name}; cancellation requested") from exc
     except GoogleAuthError as exc:
         raise HTTPException(503, "Google credentials are unavailable") from exc
     except GoogleAPICallError as exc:
         raise HTTPException(502, str(exc)) from exc
     return CreateJobResponse(
         request_id=request.request_id,
-        job_id=job.name,
+        job_id=job_name,
         result_path=result_path,
     )
 
@@ -558,24 +539,39 @@ def _create_local_immunomodulation_job(
 def create_immunomodulation_job(request: ImmunoCreateRequest):
     """Start a job that scores peptides on six cytokine-induction models. The worker processes them in batches of IMMUNO_BATCH_SIZE (default 100); progress is reported in the status route's `stage`. With DEV_MODE the job runs as a local process on local weights."""
     parsed = parse_sequence_items(request.peptides)
-    rejected = [
-        ImmunoRejection(id=r.id, sequence=r.sequence, reason=r.reason, detail=r.detail)
-        for r in parsed.rejected
-    ]
+    rejected = [ImmunoRejection(id=r.id, sequence=r.sequence, reason=r.reason, detail=r.detail) for r in parsed.rejected]
     if not parsed.accepted:
-        raise HTTPException(
-            422,
-            {
-                "message": "No valid peptides in the request",
-                "rejected": [r.model_dump() for r in rejected],
-            },
-        )
+        raise HTTPException(422, {"message": "No valid peptides in the request", "rejected": [r.model_dump() for r in rejected]})
     peptides = parsed.sequences
     if DEV_MODE:
         return _create_local_immunomodulation_job(request, peptides, rejected)
 
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
     artifacts = required("VERTEX_ARTIFACTS_DIR")
+    # Its own staging folder, so a request_id shared with another pipeline cannot return that pipeline's job.
+    staging_config_path = storage.join(artifacts, "requests", "immunomodulation", request.request_id, "config.json")
+    claim_path = storage.join(artifacts, "requests", "immunomodulation", request.request_id, "claim")
+
+    # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
+    def staged_job() -> str | None:
+        if not storage.exists(staging_config_path):
+            return None
+        try:
+            return f"{parent}/customJobs/{json.loads(storage.read_text(staging_config_path))['run_id']}"
+        except (ValueError, KeyError):
+            return None  # unreadable: no job name to return yet
+
+    fingerprint = _fingerprint("immunomodulation", request.peptides)
+    _same_request(_read_claim(claim_path)[0], fingerprint)
+    if (name := staged_job()) is not None:
+        return ImmunoCreateResponse(
+            request_id=request.request_id,
+            job_id=name,
+            result_path=storage.join(artifacts, "runs", name.rsplit("/", 1)[-1]),
+            accepted=len(peptides),
+            rejected=rejected,
+        )
+
     models = required("VERTEX_MODEL_STORE")
     image = required("WORKER_IMMUNO_IMAGE_URI")
     service_account = required("WORKER_SERVICE_ACCOUNT")
@@ -587,49 +583,14 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
     # The worker runs with DEV_MODE=false (set in the job below), so it downloads every model from this bucket.
     # Refuse now if the bucket is the placeholder or lacks a model, rather than failing the GPU job minutes in.
     if "TODO-bucket" in models:
-        raise HTTPException(
-            503,
-            "VERTEX_MODEL_STORE is still the placeholder; set it to the bucket that holds the model weights",
-        )
-    missing = [
-        f for f in REQUIRED_WEIGHT_FILES if not storage.exists(storage.join(models, f))
-    ]
+        raise HTTPException(503, "VERTEX_MODEL_STORE is still the placeholder; set it to the bucket that holds the model weights")
+    missing = [f for f in REQUIRED_WEIGHT_FILES if not storage.exists(storage.join(models, f))]
     if missing:
-        raise HTTPException(
-            503, f"Model weights missing from {models}: {', '.join(missing)}"
-        )
-
-    # Its own staging folder, so a request_id shared with another pipeline cannot return that pipeline's job.
-    staging_config_path = storage.join(
-        artifacts, "requests", "immunomodulation", request.request_id, "config.json"
-    )
-
-    # A retry returns the job the first attempt started rather than submitting a second one; see create_job for why.
-    if storage.exists(staging_config_path):
-        try:
-            run_id = json.loads(storage.read_text(staging_config_path))["run_id"]
-        except Exception:
-            logging.exception(
-                "Staging config %s exists but could not be read; treating %s as new",
-                staging_config_path,
-                request.request_id,
-            )
-        else:
-            return ImmunoCreateResponse(
-                request_id=request.request_id,
-                job_id=f"{parent}/customJobs/{run_id}",
-                result_path=storage.join(artifacts, "runs", run_id),
-                accepted=len(peptides),
-                rejected=rejected,
-            )
+        raise HTTPException(503, f"Model weights missing from {models}: {', '.join(missing)}")
 
     custom_job = {
         "display_name": f"ai-peptide-discovery-immuno-{request.request_id[:12]}",
-        "labels": {
-            "service": "battery-ai",
-            "pipeline": "immunomodulation",
-            "request-id": _label_value(request.request_id),
-        },
+        "labels": {"service": "battery-ai", "pipeline": "immunomodulation", "request-id": _label_value(request.request_id), "request-key": _request_key(request.request_id)},
         "job_spec": {
             "service_account": service_account,
             "worker_pool_specs": [
@@ -643,12 +604,7 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
                     "disk_spec": {"boot_disk_type": "pd-ssd", "boot_disk_size_gb": 200},
                     "container_spec": {
                         "image_uri": image,
-                        "args": [
-                            "--config",
-                            staging_config_path,
-                            "--wait-for-config",
-                            "120",
-                        ],
+                        "args": ["--config", staging_config_path, "--wait-for-config", "120"],
                         "env": [
                             {"name": "DEV_MODE", "value": "false"},
                             {"name": "VERTEX_MODEL_STORE", "value": models},
@@ -660,40 +616,27 @@ def create_immunomodulation_job(request: ImmunoCreateRequest):
     }
     try:
         client = job_client()
-        job = client.create_custom_job(parent=parent, custom_job=custom_job)
-        job_id = job.name.rsplit("/", 1)[-1]
+        job_name = _start_job(client, parent, "immunomodulation", request.request_id, custom_job, claim_path, fingerprint, staged_job)
+        job_id = job_name.rsplit("/", 1)[-1]
         result_path = storage.join(artifacts, "runs", job_id)
-        config = ImmunoRunConfig(
-            run_id=job_id,
-            artifacts_dir=artifacts,
-            model_store=models,
-            peptides=peptides,
-            batch_size=_immuno_batch_size(),
-        )
+        config = ImmunoRunConfig(run_id=job_id, artifacts_dir=artifacts, model_store=models, peptides=peptides, batch_size=_immuno_batch_size())
         try:
             body = config.model_dump_json(indent=2)
             storage.write_text(storage.join(result_path, "config.json"), body)
             storage.write_text(staging_config_path, body)
         except Exception as exc:
             try:
-                client.cancel_custom_job(name=job.name, timeout=30)
+                client.cancel_custom_job(name=job_name, timeout=30)
             except Exception:
-                logging.exception(
-                    "Could not cancel job %s after config upload failed", job.name
-                )
-            raise HTTPException(
-                502, f"Config upload failed for {job.name}; cancellation requested"
-            ) from exc
+                logging.exception("Could not cancel job %s after config upload failed", job_name)
+            # The claim keeps the job's name, so the same request sent again names this job rather than starting another.
+            raise HTTPException(502, f"Config upload failed for {job_name}; cancellation requested") from exc
     except GoogleAuthError as exc:
         raise HTTPException(503, "Google credentials are unavailable") from exc
     except GoogleAPICallError as exc:
         raise HTTPException(502, str(exc)) from exc
     return ImmunoCreateResponse(
-        request_id=request.request_id,
-        job_id=job.name,
-        result_path=result_path,
-        accepted=len(peptides),
-        rejected=rejected,
+        request_id=request.request_id, job_id=job_name, result_path=result_path, accepted=len(peptides), rejected=rejected
     )
 
 
@@ -1775,15 +1718,14 @@ def _create_local_food_job(
 
 CLAIM_WAIT_SECONDS = 60  # how long a call looks for a job another call (or its own lost reply) may have created before answering 409
 CREATE_RETRY_WAIT_SECONDS = 3  # between two looks for that job, so Vertex's job list can catch up
-# Only explicit provider refusals establish that this create did not start a job.
-_CREATE_REFUSED = (InvalidArgument, FailedPrecondition, PermissionDenied, Unauthenticated)
+#: Errors after which the job may or may not exist: every server-side failure (deadline, unavailable, internal, UNKNOWN, ...) and a cancelled call. Any other Google error means Vertex refused it.
+_CREATE_UNSURE = (ServerError, Cancelled)
 
 #: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
 #:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another
 #:   `job <full job name> <fingerprint>`      Vertex made the job; its config may still need publishing
-#:   `refused <unix seconds> <fingerprint>`   a definite refusal; the same request may reserve again
-#: Older versions also wrote `rejected` for unknown outcomes. Like legacy `failed` and
-#: `creating <seconds>` records, these can only be resolved by finding the job.
+#:   `rejected <unix seconds> <fingerprint>`  Vertex refused the create, so no job exists and a new reservation may follow
+#: `failed` and `creating <seconds>` with no fingerprint come from earlier versions; they are read like `creating`.
 #: Nothing, however old, turns `creating` back into permission to create: only a lookup can resolve it.
 
 
@@ -1808,8 +1750,7 @@ def _same_request(claim: list[str], fingerprint: str) -> None:
 def _claim_request(path: str, fingerprint: str) -> bool:
     """True only for the one call that wrote the claim, the sole call allowed to send create_custom_job; False for every other call, whatever the claim's age."""
     claim, version = _read_claim(path)
-    _same_request(claim, fingerprint)
-    if version is not None and (len(claim) != 3 or claim[0] != "refused"):
+    if version is not None and claim[:1] != ["rejected"]:
         return False
     return storage.write_text_if_version(path, f"creating {int(time.time())} {fingerprint}", version)  # atomic on GCS: of two simultaneous claims one gets False
 
@@ -1819,7 +1760,7 @@ def _reject_claim(path: str, fingerprint: str) -> None:
     try:
         claim, version = _read_claim(path)
         if claim[:1] == ["creating"]:
-            storage.write_text_if_version(path, f"refused {int(time.time())} {fingerprint}", version)
+            storage.write_text_if_version(path, f"rejected {int(time.time())} {fingerprint}", version)
     except Exception:
         logging.exception("Could not record the refusal in %s", path)
 
@@ -1866,14 +1807,14 @@ def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: 
     if _claim_request(claim_path, fingerprint):
         try:
             job = client.create_custom_job(parent=parent, custom_job=custom_job, retry=None)  # retry=None: the client must not resend it either
-        except _CREATE_REFUSED:
-            _reject_claim(claim_path, fingerprint)
-            raise
         except GoogleAuthError:
-            # Preserve the credential error response and keep the claim for reconciliation.
+            _reject_claim(claim_path, fingerprint)  # raised before anything was sent
             raise
         except GoogleAPICallError as exc:
-            logging.warning("Outcome of create_custom_job for %s is uncertain: %s", request_id, exc)
+            if not isinstance(exc, _CREATE_UNSURE):
+                _reject_claim(claim_path, fingerprint)
+                raise
+            logging.warning("create_custom_job for %s did not answer: %s", request_id, exc)
         except Exception:
             logging.exception("create_custom_job for %s failed in an unknown way", request_id)
         else:

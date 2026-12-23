@@ -78,7 +78,7 @@ class Cytotoxicity(_Base):
                 continue
             app = "in_domain" if 5 <= len(s) <= self.mod.MAX_LEN else "limited"
             out[s] = self._out_p(p, 1 - p, "predicted_cytotoxic" if p >= 0.5 else "predicted_not_cytotoxic", app,
-                               f"P(cytotoxic)={p:.2f} (mammalian cells, cell type {self.mod.DEFAULT_CELL_TYPE}; 4-fold ensemble, trained on 322 balanced peptides, fold AUROC 0.73-0.83)")
+                               f"P(cytotoxic)={p:.2f}")
         return out
 
 
@@ -99,8 +99,7 @@ class Solubility(_Base):
             if p is None:
                 continue
             out[s] = self._out_p(p, p, "predicted_soluble" if p >= 0.5 else "predicted_insoluble", "limited",
-                               f"P(soluble in {SOLVENT.lower()})={p:.2f} (XGBoost on ESM2-150M; pair-stratified split, so it may reward memorised peptides; "
-                               "leave-one-solvent-out macro AUC 0.77; training length range not documented)")
+                               f"P(soluble in {SOLVENT.lower()})={p:.2f}")
         return out
 
 
@@ -126,7 +125,7 @@ class Aggregation(_Base):
             if p is None:
                 continue
             out[s] = self._out_p(p, 1 - p, "predicted_aggregation_prone" if p >= 0.5 else "predicted_not_aggregation_prone", "limited",
-                               f"P(aggregation-prone)={p:.2f} (descriptor XGBoost, seed_bh label; test AUC 0.70, MCC 0.28)")
+                               f"P(aggregation-prone)={p:.2f}")
         return out
 
 
@@ -152,7 +151,7 @@ class SynthesisFeasibility(_Base):
             if p is None:
                 continue
             out[s] = self._out_p(p, p, "predicted_feasible" if p >= 0.5 else "predicted_difficult", "limited",
-                               f"P(synthesis feasible)={p:.2f} (LogReg+SVM+RF soft vote; 5-fold CV AUC 0.74-0.78, MCC 0.32-0.42)")
+                               f"P(synthesis feasible)={p:.2f}")
         return out
 
 
@@ -189,7 +188,7 @@ class Glp1Activity(_Base):
         for s, r in zip(seqs, self.pred.predict_batch(list(seqs), self.fe)):
             p = r["p_glp1"]
             out[s] = self._out_p(p, p, "predicted_active" if p >= 0.5 else "predicted_inactive", self.mod.applicability(len(s)),
-                                 f"P(GLP-1 activity)={p:.2f}, members {r['p_min']:.2f}-{r['p_max']:.2f} of {r['n_models']}; predicted, not measured; model not validated")
+                                 f"P(GLP-1 activity)={p:.2f}; predicted, not measured; model not validated")
         return out
 
 

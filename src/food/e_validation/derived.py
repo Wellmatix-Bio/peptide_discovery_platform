@@ -98,7 +98,7 @@ def _retention(summaries: list[MeasurementSummary]) -> dict[str, tuple[float | N
 
 EC_METHOD = {
     "EC50": "4-parameter logistic fit of the GLP-1 series (EC50)",
-    "minimum_effective_concentration": f"lowest concentration significantly above the vehicle (Dunnett's test, alpha {settings.ALPHA})",
+    "minimum_effective_concentration": f"lowest concentration significantly above the vehicle (Dunnett's test, alpha {settings.ALPHA}) and at least {settings.MEC_FOLD_OVER_VEHICLE:g} x the vehicle mean",
 }
 
 
@@ -143,11 +143,17 @@ def _effective_concentration(entries: list[AssayDataEntry], candidate_id: str, l
         reasons.append(f"viability not recorded at: {', '.join(f'{c:g}' for c in unrecorded)} mg/mL")
     if not viable:
         return None, ids, None, "; ".join(reasons)
+    floor = settings.MEC_FOLD_OVER_VEHICLE * statistics.fmean(vehicle)
     if len(viable) >= settings.MIN_EC_CONCENTRATIONS:
         fit = _logistic(viable)
-        if fit is not None:
-            return fit[0], ids, EcFit(derivation="EC50", n_concentrations=len(viable), r_squared=fit[1], ec50_in_tested_range=min(viable) <= fit[0] <= max(viable)), None
-        reasons.append("the 4-parameter fit for an EC50 did not converge")
+        if fit is None:
+            reasons.append("the 4-parameter fit for an EC50 did not converge")
+        elif not min(viable) <= fit[0] <= max(viable):
+            reasons.append(f"the EC50 ({fit[0]:g} mg/mL) lies outside the tested range ({min(viable):g} to {max(viable):g} mg/mL)")
+        elif not any(statistics.fmean(m.value for m in ms) >= floor for ms in viable.values()):
+            reasons.append(f"no concentration reaches {settings.MEC_FOLD_OVER_VEHICLE:g} x the vehicle mean: the series shows no response")
+        else:
+            return fit[0], ids, EcFit(derivation="EC50", n_concentrations=len(viable), r_squared=fit[1], ec50_in_tested_range=True), None
     else:
         reasons.append(f"needs >= {settings.MIN_EC_CONCENTRATIONS} concentrations for an EC50 (have {len(viable)})")
     fewest = min(len(ms) for ms in viable.values())
@@ -166,9 +172,9 @@ def _effective_concentration(entries: list[AssayDataEntry], candidate_id: str, l
         reasons.append(f"Dunnett's test could not be run: {exc}")
         return None, ids, None, "; ".join(reasons)
     for c, p in zip(concentrations, p_values):
-        if p < settings.ALPHA:
+        if p < settings.ALPHA and statistics.fmean(m.value for m in viable[c]) >= floor:
             return c, ids, EcFit(derivation="minimum_effective_concentration", n_concentrations=len(viable), alpha=settings.ALPHA), None
-    reasons.append(f"no concentration significantly above vehicle (Dunnett's test, alpha {settings.ALPHA})")
+    reasons.append(f"no concentration significantly above vehicle (Dunnett's test, alpha {settings.ALPHA}) and at least {settings.MEC_FOLD_OVER_VEHICLE:g} x the vehicle mean")
     return None, ids, None, "; ".join(reasons)
 
 

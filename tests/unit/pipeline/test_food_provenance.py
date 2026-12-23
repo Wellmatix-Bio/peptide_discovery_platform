@@ -16,16 +16,16 @@ from food.b_digestion.purified_peptide.engine import peptide_id  # noqa: E402
 from food.pipeline.stages.digestion import FoodDigestion  # noqa: E402
 from food.a_proteins.families import assign_clusters  # noqa: E402
 from food.a_proteins.fasta import read_fasta  # noqa: E402
+from food.a_proteins.library import BUNDLED_DATA  # noqa: E402
 from food.a_proteins.protein import Protein  # noqa: E402
 from food.shared.provenance import check_provenance  # noqa: E402
 from schemas.run_config import StageConfig  # noqa: E402
 
-FIX = Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1"
 
 
 @pytest.fixture(scope="module")
 def run():
-    subs, _ = read_fasta(FIX / "digestion_substrates.fasta")
+    subs, _ = read_fasta(BUNDLED_DATA / "digestion_substrates.fasta")
     proteins = [Protein(**vars(s), allergen_source=(i % 2 == 0), version="1", checksum=f"c{i}") for i, s in enumerate(subs[:12])]
     proteins, _ = assign_clusters(proteins, easy_cluster=lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("clustering off")))  # each protein its own cluster, whatever is installed
     candidates = [c for c in FoodDigestion().run([], StageConfig(), SimpleNamespace(proteins=proteins)) if settings.MIN_LENGTH <= len(c.sequence) <= settings.MAX_LENGTH][:40]  # what screening lets through

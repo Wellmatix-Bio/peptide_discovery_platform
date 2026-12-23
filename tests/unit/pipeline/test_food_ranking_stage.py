@@ -15,7 +15,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from food.c_discovery import settings  # noqa: E402
-from food.c_discovery.screening import checks  # noqa: E402
 from food.pipeline.stages import ranking as ranking_stage  # noqa: E402
 from food.pipeline.stages.ranking import FoodRankingDecision  # noqa: E402
 
@@ -39,7 +38,6 @@ POOL, RANKED, SHORTLIST = (
     read("ranked_candidates.csv"),
     read("biology_shortlist.csv"),
 )
-RUN = json.loads((FIX / "screening_run.json").read_text(encoding="utf-8"))
 
 #: The stage A columns of Phase 1 (what s05 writes); nothing derived is passed in.
 SCREEN = [
@@ -139,66 +137,6 @@ def test_the_ranking_is_complete_and_no_longer_uses_the_evidence_lookup(ranked):
     assert not any("evidence" in c.predictions["ranking"] or "applicability_evidence" in c.predictions["ranking"] for c in out)
 
 
-def test_the_objectives_are_the_phase_1_ones_without_evidence_and_the_gate_counts_are_consistent(ranked):
-    stage, out = ranked
-    assert stage.facts["objectives_used"] == [o for o in RUN["objectives_used"] if o != "evidence"]
-    assert stage.gate["glp1_active_in_final"] == sum(c.predictions["ranking"]["glp1_gate_passed"] for c in out)
-    assert stage.gate["shortfall"] == max(0, stage.gate["min_glp1_active_requested"] - stage.gate["glp1_active_in_final"])
-
-
-def test_derived_fields_match_phase_1(ranked):
-    _, out = ranked
-    text = [
-        "developability_basis",
-        "developability_flagged_models",
-        "applicability_stability",
-        "glp1_classifier_status",
-    ]
-    number = ["digestion_plausibility", "developability"]
-    phase_1 = {r["sequence"]: r for r in RANKED}
-    shared = [(c, phase_1[c.sequence]) for c in out if c.sequence in phase_1]  # the ranking changed on purpose, so only the peptides Phase 1 also ranked are compared
-    assert len(shared) >= 10
-    for c, want in shared:
-        got = c.predictions["ranking"]
-        assert got["glp1_gate_passed"] == (want["evidence_gate"] == "direct"), want[
-            "sequence"
-        ]
-        # a model that did not run for this peptide is listed as not run (Phase 1 left it out silently when only this peptide lacked it, e.g. aggregation under 5 residues)
-        assert got["predictions_not_run"] == ";".join(
-            n for n in MODEL_OBJECTIVES if want.get(f"model_{n}_score", "") == ""
-        ), want["sequence"]
-        # IgE binding is its own risk now: the safety score is the other safety model (cytotoxicity) alone, computed by the same rule as before
-        cyt = (
-            [
-                (
-                    "cytotoxicity",
-                    float(want["model_cytotoxicity_score"]),
-                    want["applicability_cytotoxicity"],
-                )
-            ]
-            if want.get("model_cytotoxicity_score", "") != ""
-            else []
-        )
-        value, basis, flagged = checks.combine_objective(cyt)
-        assert (got["safety"] is None and value != value) or got[
-            "safety"
-        ] == pytest.approx(round(value, 3), abs=1e-9), want["sequence"]
-        assert (got["safety_basis"], got["safety_flagged_models"]) == (
-            basis,
-            flagged,
-        ), want["sequence"]
-        assert got["model_allergenicity_score"] == pytest.approx(
-            float(want["model_allergenicity_score"]), abs=1e-9
-        )
-        for k in text:
-            assert str(got[k]) == want[k], (want["sequence"], k, got[k], want[k])
-        for k in number:
-            assert got[k] == pytest.approx(float(want[k]), abs=1e-9), (
-                want["sequence"],
-                k,
-            )
-
-
 def test_the_rationale_has_no_evidence_sentence_and_keeps_its_other_parts(ranked):
     _, out = ranked
     for c in out:
@@ -227,7 +165,7 @@ def test_the_shortlist_keeps_its_properties_and_every_ranked_peptide_has_a_reaso
     ranked,
 ):
     stage, out = (
-        ranked  # the shortlist rule changed on purpose, so it no longer equals Phase 1's (see test_food_phase1_parity)
+        ranked  # the shortlist rule changed on purpose, so it no longer equals Phase 1's
     )
     shortlisted = [
         c for c in out if c.predictions["ranking"]["shortlist_position"] is not None

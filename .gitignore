@@ -58,6 +58,8 @@ data/external/
 !data/**/manifest.yaml
 !data/**/README.md
 *.fasta
+# the food protein library is tracked
+!src/food/a_proteins/library/data/digestion_substrates.fasta
 *.pdb
 *.cif
 *.mol2
@@ -220,11 +222,13 @@ scripts/gpu_smoke/local_test_run.json
 scripts/smoke/
 structure_benchmark_out/
 tests/benchmark/
-tests/fixtures/
+tests/fixtures/*
+!tests/fixtures/food/
+tests/fixtures/food/*
+!tests/fixtures/food/finished_run/
 docs/FOOD_DEVELOPMENT_PLAN.md
 docs/FOOD_PIPELINE_PLAN.md
 src/pipeline/food/evidence/data/labeled_peptides_v1.csv
-src/food/a_proteins/library/data/source_records.csv
 
 # The bitterness model: its code, tests and notes stay off GitHub for now
 model_store/bitterness_predictor_v1/

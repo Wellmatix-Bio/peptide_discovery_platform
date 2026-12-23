@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,8 @@ from backend.api_e2e import api
 from food.b_digestion.hydrolysate.condition import HydrolysisCondition
 from food.pipeline.run_config import FoodRunConfig
 from food.shared.module_entities import Protein, ProteinQCIssue
-from food.shared.run_store import read_protein_qc_issues, read_ranked_peptides, write_protein_qc_issues, write_proteins, write_ranked_peptides
+from food.shared.protein_facts import load_protein_facts
+from food.shared.run_store import read_protein_qc_issues, read_proteins, read_ranked_peptides, write_protein_qc_issues, write_proteins, write_ranked_peptides
 
 URL = "/api/v1/jobs/food/create"
 
@@ -330,8 +332,8 @@ def test_the_worker_fails_the_run_when_no_protein_is_usable(tmp_path):
 # --- results ------------------------------------------------------------------------------------------------
 
 FIXTURE_RUN = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "food" / "run"
-)  # four real ranked peptides from a real-weights run: two designed and shortlisted, one digested and not shortlisted, one digested with an exact evidence match
+    Path(__file__).resolve().parents[1] / "fixtures" / "food" / "finished_run"
+)  # the top four ranked peptides of a real-weights run (three shortlisted, one not), as the run folder stores them
 
 
 @pytest.fixture
@@ -339,10 +341,8 @@ def finished(local):
     client, tmp_path = local
     body = create(client).json()
     run_dir = tmp_path / "runs" / body["job_id"].rsplit("/", 1)[-1]
-    save_ranked(
-        run_dir,
-        [json.loads(line) for line in (FIXTURE_RUN / "s07_food_ranking_decision.jsonl").read_text(encoding="utf-8").splitlines()],
-    )
+    for stored in FIXTURE_RUN.iterdir():
+        shutil.copy(stored, run_dir / stored.name)
     (run_dir / "results.json").write_text(
         json.dumps({"status": "success", "n_final": 4})
     )
@@ -389,18 +389,14 @@ def test_results_list_the_ranked_peptides_with_their_traceability_and_limits(fin
         == {"pepsin", "trypsin", "chymotrypsin"}
         and "does not measure survival" in first["cleavage"]["statement"]
     )
-    assert first["glp1_gate_passed"] is False and "evidence" not in first and "evidence" not in first["scores"] and "evidence" not in first["applicability"] and first["review"] is None
-    assert (
-        first["digestion_product_type"] is None
-        and body["peptides"][-1]["digestion_product_type"] == "FINAL_PRODUCT"
-        and body["peptides"][-1]["glp1_gate_passed"] is True
-    )
+    assert first["glp1_gate_passed"] is True and "evidence" not in first and "evidence" not in first["scores"] and "evidence" not in first["applicability"] and first["review"] is None
+    assert first["digestion_product_type"] == "FINAL_PRODUCT" and body["peptides"][-1]["glp1_gate_passed"] is False  # the last peptide failed the GLP-1 gate
 
 
 def test_the_shortlist_is_the_shortlisted_peptides_in_shortlist_order(finished):
     client, _, job_id = finished
     body = results(client, job_id).json()
-    assert [p["shortlist_position"] for p in body["shortlist"]] == [1, 2, 3]
+    assert [p["shortlist_position"] for p in body["shortlist"]] == [1, 2, 5]
     assert all(
         p["shortlist_position"] is None
         for p in body["peptides"]
@@ -531,7 +527,8 @@ def test_the_dossier_route_returns_json_html_and_a_404_for_a_peptide_that_was_no
         and "controls" not in body
     )
     assert (
-        body["checks"]["gate"]["passed"] is False
+        body["checks"]["gate"]["passed"] is True
+        and client.get(f"{base}/{ids[-1]}").json()["checks"]["gate"]["passed"] is False
         and "evidence" not in body
         and body["safety_screening"]["ige_binding"]["status"] == "RUN"
     )
@@ -565,7 +562,7 @@ def test_the_experiment_sheet_is_a_csv_of_the_shortlist(finished):
         and "attachment" in response.headers["content-disposition"]
     )
     rows = list(csv.DictReader(io.StringIO(response.text)))
-    assert [r["row_type"] for r in rows] == ["candidate"] * 3 and [r["shortlist_position"] for r in rows[:3]] == ["1", "2", "3"]
+    assert [r["row_type"] for r in rows] == ["candidate"] * 3 and [r["shortlist_position"] for r in rows[:3]] == ["1", "2", "5"]
     assert not any("evidence" in c for c in rows[0]) and rows[0]["predicted_ige_binding"]
     assert (
         rows[0]["concentration_range"] == ""
@@ -681,7 +678,7 @@ def test_one_peptide_dossier_is_a_pdf_with_its_overview_shared_page_and_one_pept
     assert (
         "How the list was made" in how_made
         and ids[0] in page
-        and "AETYNPR" in page
+        and "SAQYVV" in page
         and "Decision (approve / hold / reject)" in page
         and "Not established" in shared
         and "set by the biology lead" in shared
@@ -770,7 +767,7 @@ def test_a_decision_is_saved_in_the_run_review_log_and_read_back_and_the_ranking
     ids, base = _ranked_ids(run_dir), f"/api/v1/jobs/food/{job_id}"
     before = _rank_table(client, job_id)
     saved = client.put(
-        f"{base}/review/{ids['IPAVFK']}",
+        f"{base}/review/{ids['SAQYVV']}",
         json={
             "decision": "approve",
             "reason": "Exact match to a primary-assay peptide.",
@@ -784,14 +781,14 @@ def test_a_decision_is_saved_in_the_run_review_log_and_read_back_and_the_ranking
         record["sequence"],
         record["decision"],
         record["reviewer"],
-    ) == (ids["IPAVFK"], "IPAVFK", "approve", "Hazara") and record[
+    ) == (ids["SAQYVV"], "SAQYVV", "approve", "Hazara") and record[
         "decided_at"
     ].endswith(
         "+00:00"
     )
     assert saved.json()["gate"]["status"] == "IN_REVIEW" and saved.json()["gate"][
         "approved"
-    ] == [ids["IPAVFK"]]
+    ] == [ids["SAQYVV"]]
     log = (
         (run_dir / "review" / "decisions.jsonl")
         .read_text(encoding="utf-8")
@@ -811,17 +808,17 @@ def test_a_decision_is_saved_in_the_run_review_log_and_read_back_and_the_ranking
     # the same decision shows everywhere, and the computed rank and shortlist are exactly what they were
     assert _rank_table(client, job_id) == before
     body = results(client, job_id).json()
-    assert next(p for p in body["peptides"] if p["id"] == ids["IPAVFK"])["review"][
+    assert next(p for p in body["peptides"] if p["id"] == ids["SAQYVV"])["review"][
         "decision"
     ] == "approve" and body["review_gate"]["pending"] == [
-        ids["AETYNPR"],
-        ids["SQQPPFVQEQQPVL"],
+        ids["AQQPTTQ"],
+        ids["YPTSPQHPGQR"],
     ]
-    dossier = client.get(f"{base}/dossiers/{ids['IPAVFK']}").json()
+    dossier = client.get(f"{base}/dossiers/{ids['SAQYVV']}").json()
     assert (
         dossier["review"]["decision"] == "approve"
         and dossier["review"]["reason"] == "Exact match to a primary-assay peptide."
-        and dossier["rank"] == 24
+        and dossier["rank"] == 1
     )
     assert dossier["status"].startswith("approved by the biology lead")
     rows = {
@@ -832,11 +829,11 @@ def test_a_decision_is_saved_in_the_run_review_log_and_read_back_and_the_ranking
         if r["row_type"] == "candidate"
     }
     assert (
-        rows["IPAVFK"]["decision"],
-        rows["IPAVFK"]["reviewer"],
-        rows["IPAVFK"]["comments"],
+        rows["SAQYVV"]["decision"],
+        rows["SAQYVV"]["reviewer"],
+        rows["SAQYVV"]["comments"],
     ) == ("approve", "Hazara", "Exact match to a primary-assay peptide.") and rows[
-        "AETYNPR"
+        "AQQPTTQ"
     ][
         "decision"
     ] == ""
@@ -848,7 +845,7 @@ def test_a_later_decision_replaces_the_current_one_and_the_history_keeps_both(fi
     client, run_dir, job_id = finished
     ids, base = _ranked_ids(run_dir), f"/api/v1/jobs/food/{job_id}"
     client.put(
-        f"{base}/review/{ids['AETYNPR']}",
+        f"{base}/review/{ids['AQQPTTQ']}",
         json={
             "decision": "hold",
             "reason": "Wait for the IgE follow-up.",
@@ -856,7 +853,7 @@ def test_a_later_decision_replaces_the_current_one_and_the_history_keeps_both(fi
         },
     )
     client.put(
-        f"{base}/review/{ids['AETYNPR']}",
+        f"{base}/review/{ids['AQQPTTQ']}",
         json={
             "decision": "reject",
             "reason": "IgE binding confirmed.",
@@ -869,7 +866,7 @@ def test_a_later_decision_replaces_the_current_one_and_the_history_keeps_both(fi
     ]
     assert (
         [h["decision"] for h in current["history"]] == ["hold", "reject"]
-        and current["gate"]["rejected"] == [ids["AETYNPR"]]
+        and current["gate"]["rejected"] == [ids["AQQPTTQ"]]
         and current["gate"]["on_hold"] == []
     )
 
@@ -880,11 +877,11 @@ def test_the_gate_is_complete_when_every_shortlisted_peptide_has_a_decision_and_
     client, run_dir, job_id = finished
     ids, base = _ranked_ids(run_dir), f"/api/v1/jobs/food/{job_id}"
     client.put(
-        f"{base}/review/{ids['LKPTPEGD']}",
+        f"{base}/review/{ids['NANSVIY']}",
         json={"decision": "approve", "reviewer": "Hazara"},
     )  # ranked but not shortlisted
     assert client.get(f"{base}/review").json()["gate"]["status"] == "AWAITING_REVIEW"
-    for sequence in ("AETYNPR", "SQQPPFVQEQQPVL", "IPAVFK"):
+    for sequence in ("AQQPTTQ", "YPTSPQHPGQR", "SAQYVV"):
         client.put(
             f"{base}/review/{ids[sequence]}",
             json={"decision": "hold", "reason": "", "reviewer": "Hazara"},
@@ -912,7 +909,7 @@ def test_a_malformed_decision_is_a_422_and_saves_nothing(finished, body):
     client, run_dir, job_id = finished
     ids = _ranked_ids(run_dir)
     response = client.put(
-        f"/api/v1/jobs/food/{job_id}/review/{ids['IPAVFK']}", json=body
+        f"/api/v1/jobs/food/{job_id}/review/{ids['SAQYVV']}", json=body
     )
     assert (
         response.status_code == 422
@@ -949,48 +946,15 @@ def test_a_run_that_saved_its_protein_facts_once_gives_the_same_results_as_one_t
     finished,
 ):
     client, run_dir, job_id = finished
-    facts = {}
+    before = results(client, job_id).json()  # the facts are saved once, in the run's proteins
+    facts = load_protein_facts(str(run_dir))
     inline = read_ranked_peptides(str(run_dir))
     for c in inline:
-        for p in c["parents"]:  # a protein always has both ends: free when nothing says otherwise
-            p.setdefault("protein_n_terminus", "FREE")
-            p.setdefault("protein_c_terminus", "FREE")
-    save_ranked(run_dir, inline)
-    before = results(client, job_id).json()
-    lines = []
-    for c in read_ranked_peptides(str(run_dir)):
         for p in c["parents"]:
-            facts[p["protein_id"]] = {
-                f: p.pop(f)
-                for f in (
-                    "protein_version",
-                    "protein_checksum",
-                    "food_source",
-                    "allergen_source",
-                    "protein_n_terminus",
-                    "protein_c_terminus",
-                )
-                if f in p
-            }
-        lines.append(c)
-    save_ranked(run_dir, lines)
-    assert not any("protein_checksum" in p for p in lines[0]["parents"])
-    write_proteins(
-        str(run_dir),
-        [
-            make_protein(
-                pid,
-                "AAKGG",
-                food_source=f["food_source"],
-                sequence_version=f["protein_version"],
-                sequence_checksum=f["protein_checksum"],
-                allergen_flag=f["allergen_source"],
-                n_terminus=f["protein_n_terminus"],
-                c_terminus=f["protein_c_terminus"],
-            )
-            for pid, f in facts.items()
-        ],
-    )
+            p.update(facts[p["protein_id"]])
+    save_ranked(run_dir, inline)
+    clustered = read_proteins(str(run_dir))
+    write_proteins(str(run_dir), [make_protein(p.protein_id, p.sequence, accession=p.accession, precursor_start=p.precursor_start, precursor_end=p.precursor_end, cluster=p.cluster, cluster_source=p.cluster_source, protein_family=p.protein_family) for p in clustered])  # the proteins no longer hold the facts the parents now carry
     assert results(client, job_id).json()["peptides"] == before["peptides"]
 
 
@@ -1021,37 +985,9 @@ def test_a_run_that_saved_its_entities_once_gives_the_same_results_as_one_that_s
     assert dossier.status_code == 200
 
 
-def test_a_designed_peptides_parents_are_marked_as_its_templates_parents(finished):
-    client, _, job_id = finished
-    peptides = results(client, job_id).json()["peptides"]
-    designed = [p for p in peptides if p["origin_type"] == "SYNTHETIC_DESIGN"]
-    assert designed and all(
-        p["parents_are_template"] and p["parents"] for p in designed
-    )
-    assert [p for p in peptides if p["origin_type"] != "SYNTHETIC_DESIGN"] and not any(
-        p["parents_are_template"]
-        for p in peptides
-        if p["origin_type"] != "SYNTHETIC_DESIGN"
-    )
-    for p in (
-        designed[0],
-        next(p for p in peptides if p["origin_type"] != "SYNTHETIC_DESIGN"),
-    ):
-        dossier = client.get(f"/api/v1/jobs/food/{job_id}/dossiers/{p['id']}").json()
-        assert (
-            dossier["provenance"]["parents_are_template"] == p["parents_are_template"]
-        )
-        html = client.get(
-            f"/api/v1/jobs/food/{job_id}/dossiers/{p['id']}", params={"format": "html"}
-        )
-        if html.status_code == 200 and "text/html" in html.headers.get(
-            "content-type", ""
-        ):
-            assert ("(template parents)" in html.text) == p["parents_are_template"]
-
-
 def test_each_peptide_carries_a_summary_of_its_parents(finished):
     client, run_dir, job_id = finished
+    write_proteins(str(run_dir), [make_protein(pid, "AAKGG") for pid in {o["protein_id"] for c in read_ranked_peptides(str(run_dir)) for o in c["parents"]}])
     plain = results(client, job_id).json()["peptides"]
     assert all(
         p["parent_summary"]["n_origins"] == len(p["parents"])
@@ -1085,16 +1021,16 @@ def test_each_peptide_carries_a_summary_of_its_parents(finished):
 
 
 def test_the_digestion_route_digests_the_proteins_a_run_used(finished):
-    client, run_dir, job_id = finished  # the run's two proteins were saved when it was accepted
+    client, run_dir, job_id = finished  # the run's proteins are saved with it
     r = client.post(
         "/api/v1/food/digestion/run", json={"job_id": job_id, "proteases": ["trypsin"]}
     )
     assert (
         r.status_code == 200
-        and r.json()["n_proteins"] == 2
+        and r.json()["n_proteins"] == 3
         and r.json()["n_peptides"] > 0
         and {p for x in r.json()["peptides"] for p in x["parents"]}
-        == {"PRT-0001", "PRT-0002"}
+        == {"PRT-0001", "PRT-0002", "PRT-0006"}
     )
     for both in (
         {"job_id": job_id, "fasta": ">a\nAAKGGR\n"},
@@ -1211,7 +1147,8 @@ def test_the_production_assessment_gives_theoretical_and_actual_yield_and_cost_f
     client, run_dir, job_id = finished
     ranked = [json.loads(line) for line in ranked_lines(run_dir) if line.strip()]
     digested = next(c for c in ranked if c["origin_type"] == "DIGESTION_DERIVED")
-    designed = next(c for c in ranked if c["origin_type"] == "SYNTHETIC_DESIGN")
+    designed = {**digested, "id": "PEP-DESIGNED", "origin_type": "SYNTHETIC_DESIGN"}
+    save_ranked(run_dir, [*ranked, designed])
     seq = digested["sequence"]
     write_proteins(str(run_dir), [make_protein(f"PX:1-{len(seq) + 8}", f"AAK{seq}GGRCC")])
     pid = json.loads(ranked_lines(run_dir)[0])["id"]

@@ -73,7 +73,7 @@ LIABILITY_TEXT = {
 OXIDATION_LIABILITIES = ("methionine_oxidation", "tryptophan_oxidation")
 
 #: What each screening score is, read from the adapters (`food/c_discovery/screening/adapters.py`) and the models' detail texts. Every score is built so that a higher value is the favourable
-#: outcome of that model; `inverse` means score = 1 - p, `direct` means score = p, where p is the probability in the model's detail text. Checked on real data in tests/unit/test_food_dossier.py.
+#: outcome of that model; `inverse` means score = 1 - p, `direct` means score = p, where p is the probability in the model's detail text.
 MODEL_SCORE_MEANING = {
     "allergenicity": ("inverse", "a ranking value only: 1 minus the IgE-binding score (the model's own output, reported as ige_binding_score)"),
     "cytotoxicity": ("inverse", "1 minus the predicted probability that the peptide is cytotoxic"),
@@ -83,7 +83,7 @@ MODEL_SCORE_MEANING = {
     "bitterness": ("inverse", "1 minus the predicted probability that the peptide is bitter"),
 }
 #: What each model predicts, and what a higher value of its own output means. The reports show this output, never 1 minus it. `orientation` links it to the ranking value `score`
-#: (`inverse`: score = 1 - output, `direct`: score = output); checked on real data in tests/unit/test_food_dossier.py.
+#: (`inverse`: score = 1 - output, `direct`: score = output).
 MODEL_OUTPUT_MEANING = {
     "allergenicity": ("inverse", "IgE binding", "more likely to bind IgE"),
     "cytotoxicity": ("inverse", "cytotoxicity", "more likely to be cytotoxic"),

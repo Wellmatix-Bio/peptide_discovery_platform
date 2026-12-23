@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import statistics
 
-from food.d_production.hydrolysate import settings
 from food.d_production.hydrolysate.schema import INDICATIVE, HydrolysateProductionRequest
 from food.d_production.hydrolysate.stage import produce_hydrolysate
 from food.e_validation.derived import derived_values
 from food.e_validation.peptide_list import cosine_similarity, lot_profile, usable
-from food.e_validation.stage import MeasurementSummary, UnknownPeptide, _ranked_ids, assay_entries, read_peptide_lists, summarize_set
+from food.e_validation.stage import MeasurementSummary, UnknownPeptide, _ranked_ids, assay_entries, lot_confidence, read_peptide_lists, summarize_set
 from food.f_formulation.hydrolysate.schema import ANALYTE_OF, DERIVED, EMPHASIS_HIGH, FORMS, ITEMS, TEST_NEEDED, HydrolysateFormulationRequest, HydrolysateFormulationResult, HydrolysateMatrixRow
 from food.shared.labels import weakest
 from food.shared.module_entities import MeasurementType as T
@@ -28,19 +27,9 @@ def _spread(mean: float, sd: float | None) -> float | None:
     return None if sd is None or not mean else sd / abs(mean)
 
 
-def _within_limit(means: list[float]) -> bool:
-    """Lots agree when the spread of their means is within the limit shared with Module D."""
-    if len(means) < 2:
-        return False
-    spread = _spread(statistics.fmean(means), statistics.stdev(means))
-    return spread is not None and spread <= settings.CV_LIMIT
-
-
-def _confidence(n_lots: int, agree: bool, flagged: bool = False) -> str:
-    """HIGH: the minimum of independent batches of Module D, within the spread limit. MEDIUM: two lots, or more that do not agree. LOW: one lot, or a row whose own replicates scatter."""
-    if flagged or n_lots < settings.PRELIMINARY_BATCHES:
-        return "LOW"
-    return "HIGH" if n_lots >= settings.MIN_BATCHES and agree else "MEDIUM"
+def _between_lots(means: list[float]) -> float | None:
+    """The spread (CV) of the lots' means: what Module E's confidence rule takes."""
+    return _spread(statistics.fmean(means), statistics.stdev(means)) if len(means) > 1 else None
 
 
 def _same_group(a: MeasurementSummary, b: MeasurementSummary) -> bool:
@@ -68,10 +57,10 @@ def _assumed(attribute, item, form, value, unit, flag=None, basis=None, label="A
     )
 
 
-def _lot_measured(attribute, item, form, value, sd, n, unit, n_lots, agree, conditions=None, test_data=False) -> HydrolysateMatrixRow:
+def _lot_measured(attribute, item, form, value, sd, n, unit, n_lots, cv, conditions=None, test_data=False) -> HydrolysateMatrixRow:
     """A row from a figure worked out from the lot's measurements."""
     return HydrolysateMatrixRow(
-        attribute=attribute, item=item, measurement_type=None, form=form, value=value, sd=sd, unit=unit, n=n, spread=_spread(value, sd), source="MEASURED", derived=True, confidence=_confidence(n_lots, agree),
+        attribute=attribute, item=item, measurement_type=None, form=form, value=value, sd=sd, unit=unit, n=n, spread=_spread(value, sd), source="MEASURED", derived=True, confidence=lot_confidence(n_lots, cv)[0],
         n_lots=n_lots, conditions=conditions, status="measured", is_test_data=test_data,
     )
 
@@ -108,19 +97,19 @@ def formulation_matrix(run_dir: str, request: HydrolysateFormulationRequest) -> 
     def known(attribute, item, type_, form, s: MeasurementSummary) -> HydrolysateMatrixRow:
         means = [s.mean] + [o.mean for o in elsewhere if _same_group(o, s)]
         spread = _spread(s.mean, s.sd)
-        flagged = spread is not None and spread > settings.CV_LIMIT
-        status = "flagged" if flagged else "pending_qc" if s.n_pending == s.n else "measured"
+        confidence, repeat = lot_confidence(len(means), _between_lots(means))  # three or more lots that scatter: LOW, and the row asks for a repeat
+        status = "flagged" if repeat else "pending_qc" if s.n_pending == s.n else "measured"
         return HydrolysateMatrixRow(
             attribute=attribute, item=item, measurement_type=type_, form=form, value=s.mean, sd=s.sd, unit=s.unit, n=s.n, n_pending=s.n_pending, spread=spread, source="MEASURED", basis=s.basis,
-            confidence=_confidence(len(means), _within_limit(means), flagged), n_lots=len(means), conditions=s.conditions, product_form=s.product_form, is_test_data=s.is_test_data,
-            source_ids=s.measurement_ids, test_needed=REPEAT if flagged else None, status=status, variant=s.analyte or s.process_step, emphasis="high" if item in EMPHASIS_HIGH else None,
+            confidence=confidence, n_lots=len(means), conditions=s.conditions, product_form=s.product_form, is_test_data=s.is_test_data,
+            source_ids=s.measurement_ids, test_needed=REPEAT if repeat else None, status=status, variant=s.analyte or s.process_step, emphasis="high" if item in EMPHASIS_HIGH else None,
         )
 
     def ec_row(attribute, item, form) -> HydrolysateMatrixRow:
         row = next((r for r in derived_rows if r.name == "effective_concentration" and r.variant == ec.derivation), None)
         if ec.measured.mean is None or row is None:
             return _unknown(attribute, item, None, form, reason=ec.why_not or "no GLP-1 measurements")
-        made = _lot_measured(attribute, item, form, ec.measured.mean, None, ec.measured.n, "mg/mL", row.lot_count, row.confidence == "HIGH", test_data=test)
+        made = _lot_measured(attribute, item, form, ec.measured.mean, None, ec.measured.n, "mg/mL", row.lot_count, row.cv, test_data=test)
         return made.model_copy(update={"variant": ec.derivation, "confidence": row.confidence if row.confidence != "UNKNOWN" else "NONE", "source_ids": ec.source_ids})
 
     def derived(attribute, item, form) -> list[HydrolysateMatrixRow]:
@@ -164,14 +153,14 @@ def formulation_matrix(run_dir: str, request: HydrolysateFormulationRequest) -> 
             row = next((r for r in derived_rows if r.name == "marker_retention" and r.variant == request.marker_peptide and r.per_lot.get(request.lot_id) is not None), None)
             if row is None:
                 return [_unknown(attribute, item, None, form)]
-            made = _lot_measured(attribute, item, form, row.per_lot[request.lot_id], None, 1, "fraction", row.lot_count, row.confidence == "HIGH", test_data=test)
+            made = _lot_measured(attribute, item, form, row.per_lot[request.lot_id], None, 1, "fraction", row.lot_count, row.cv, test_data=test)
             return [made.model_copy(update={"variant": request.marker_peptide})]
         if item == "potency":
             p, m = d.potency, d.potency.marker_content_mg_per_g or d.potency.effective_concentration.measured
             if p.value.value is None:
                 return [_unknown(attribute, item, None, form, reason="marker content not measured, or the marker was not observed in the lot's peptide lists" if p.specification == "marker_peptide" else f"no effective concentration ({ec.why_not or 'no GLP-1 measurements'})")]
             b = d.batches.potency
-            row = _lot_measured(attribute, item, form, p.value.value, None, m.n, p.unit, b.n_batches, b.cv_within_limit is True, m.conditions, test_data=test)
+            row = _lot_measured(attribute, item, form, p.value.value, None, m.n, p.unit, b.n_batches, b.cv, m.conditions, test_data=test)
             return [row.model_copy(update={"variant": p.specification})]
         if item == "digestion_fingerprint_shift":
             mine = usable(read_peptide_lists(run_dir, request.candidate_id, request.lot_id), test)

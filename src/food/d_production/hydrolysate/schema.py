@@ -98,7 +98,7 @@ class Composition(_Strict):
 
 class EffectiveConcentration(_Strict):
     measured: MeasuredInput = Field(description="mg of hydrolysate per mL in the GLP-1 assay, worked out by Module E from the lot's GLP-1 series (n: the readings behind it).")
-    derivation: Literal["EC50", "minimum_effective_concentration"] | None = Field(description="How it was found: a 4-parameter logistic EC50 needs 5 or more concentrations, else the minimum effective concentration.")
+    derivation: Literal["EC50", "minimum_effective_concentration"] | None = Field(description="How it was found: a 4-parameter logistic EC50 needs 5 or more concentrations, lies inside the tested range and a response of 1.5 x the vehicle mean, else the minimum effective concentration.")
     method: str | None = None
     source_ids: list[str] = Field(default_factory=list, description="The GLP-1 measurements it came from.")
     fit: EcFit | None = None

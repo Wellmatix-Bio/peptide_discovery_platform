@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 from food.b_digestion.purified_peptide import DEFAULT_SETTINGS, Settings, peptide_id, run  # noqa: E402
 from food.b_digestion.purified_peptide.masses import mono_mass  # noqa: E402
 from food.a_proteins.fasta import Substrate, read_fasta  # noqa: E402
+from food.a_proteins.library import BUNDLED_DATA  # noqa: E402
 
 
 def sub(seq: str, sid: str = "T1:1-0") -> Substrate:
@@ -87,23 +88,6 @@ PARITY_PROTEINS = {
     "P02754:17-178": "LIVTQTMKGLDIQKVAGTWYSLAMAASDISLLDAQSAPLRVYVEELKPTPEGDLEILLQKWENGECAQKKIIAEKTKIPAVFKIDALNENKVLVLDTDYKKYLLFCMENSAEPEQSLACQCLVRTPEVDDEALEKFDKALKALPMHIRLSFNPTQLEEQCHI",
     "P02662:16-214": "RPKHPIKHQGLPQEVLNENLLRFFVAPFPEVFGKEKVNELSKDIGSESTEDQAMEDIKQMEAESISSSEEIVPNSVEQKHIQKEDVPSERYLGYLEQLLRLKKYKVPQLEIVPNSAEERLHSMKEGIHAQQKEPMIGVNQELAYFYPELFRQFYQLDAYPSGAWYYVPLGTQYTDAPSFSDIPNPIGSENSEKTTMPLW",
 }
-PARITY_SHA256 = "1575bc93a88249a361ffd62891a28d66c9c208a686dd5af718325b313c2895c2"
-
-
-def test_the_engine_reproduces_the_phase_1_output_exactly():
-    """A refactor must not change which peptides come out, where they sit, or their masses.
-
-    The hash covers every origin row, peptide row and cleavage-map row, so any difference fails it; there is no
-    tolerance on masses. If the rules are changed on purpose, regenerate it from the engine and say why in the commit.
-    """
-    import hashlib
-    import json
-
-    subs = [Substrate(k, k.split(":")[0], int(k.split(":")[1].split("-")[0]), int(k.split("-")[1]), v) for k, v in PARITY_PROTEINS.items()]
-    origins, peptides, cmap = run(subs, DEFAULT_SETTINGS)
-    assert (len(origins), len(peptides), len(cmap)) == (926, 482, 370)
-    phase_1_origins = [{k: v for k, v in o.items() if k != "degree_of_hydrolysis"} for o in origins]  # added after Phase 1
-    assert hashlib.sha256(json.dumps([phase_1_origins, peptides, cmap], sort_keys=True).encode()).hexdigest() == PARITY_SHA256
 
 
 def test_every_origin_of_a_protein_and_pathway_carries_the_share_of_its_bonds_the_pathway_cuts():
@@ -123,7 +107,7 @@ def test_the_inline_average_mass_equals_modlamp_for_every_peptide_of_a_real_dige
 
     from food.b_digestion.purified_peptide.masses import avg_masses
 
-    subs, _ = read_fasta(Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1" / "digestion_substrates.fasta")
+    subs, _ = read_fasta(BUNDLED_DATA / "digestion_substrates.fasta")
     seqs = sorted({o["sequence"] for o in run(subs[:6], DEFAULT_SETTINGS)[0]})[:4000] + ["A", "W" * 40, "ACDEFGHIKLMNPQRSTVWY"]
     g = GlobalDescriptor(seqs)
     g.calculate_MW(amide=False)

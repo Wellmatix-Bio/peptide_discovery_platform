@@ -322,16 +322,15 @@ def test_unknown_create_remains_reserved_until_the_original_job_is_visible(submi
     assert len(client.created) == 1 and client.created[0]["retry"] is None
 
 
-def test_legacy_rejection_can_only_recover_the_original_job(submission):
+def test_a_rejected_claim_lets_the_same_request_reserve_and_create_again(submission):
     client, objects, _, job = submission
     request = api.FoodCreateRequest.model_validate(BODY)
     fingerprint = api._fingerprint("food", request.model_dump(exclude={"request_id"}))
     objects[FOLDER + "claim"] = f"rejected 1 {fingerprint}"
-    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
-    client.sdk.listed.append(job)
     response = client.post(f"{BASE}/create", json=BODY)
-    assert response.status_code == 202 and response.json()["job_id"] == job.name
-    assert client.created == []
+    assert response.status_code == 202 and response.json()["job_id"] == JOB
+    assert len(client.created) == 1
+    assert objects[FOLDER + "claim"].startswith("job ")
 
 
 def test_claim_refused_for_another_request_during_lookup_is_not_reopened(submission):

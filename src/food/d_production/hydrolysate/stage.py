@@ -171,7 +171,9 @@ def _marker(request: HydrolysateProductionRequest, summaries, conditions, notes:
     if not observed:
         notes.append(f"marker peptide {request.marker_peptide} was not observed by LC-MS/MS in lot {request.lot_id}; its content is not used")
         return UNKNOWN
-    return _measured("marker_content", _of(summaries, T.marker_content, analyte=request.marker_peptide), conditions, notes)
+    groups = _of(summaries, T.marker_content, analyte=request.marker_peptide)
+    before = [s for s in groups if s.conditions.digestion_state == "before"]  # the ingredient as made, not as digested
+    return _measured("marker_content", before or groups, conditions, notes)
 
 
 def _residual_enzyme(summaries: list[MeasurementSummary], conditions, notes: list[str]) -> MeasuredInput:
@@ -241,7 +243,7 @@ def _ratio_text(ratio_pct: float) -> str:
     return "0" if not ratio_pct else f"1:{100 / ratio_pct:.3g}"
 
 
-def _cost(request: HydrolysateProductionRequest, condition: HydrolysisCondition, ingredient_mg: float | None, ingredient_label: str) -> HydrolysateCost:
+def _cost(request: HydrolysateProductionRequest, condition: HydrolysisCondition, ingredient_mg: float | None, ingredient_label: str, ec_mg_per_ml: float | None) -> HydrolysateCost:
     enzymes = list(dict.fromkeys(e for stage in PATHWAYS[condition.pathway] for e in stage))
     unknown = sorted(set(request.enzyme_prices_per_g) - set(enzymes))
     if unknown:
@@ -258,7 +260,7 @@ def _cost(request: HydrolysateProductionRequest, condition: HydrolysisCondition,
     enzyme_cost = _plus(*(e.cost.value for e in each))
     total = _plus(protein_cost, enzyme_cost)
     per_g = _over(total, None if ingredient_mg is None else ingredient_mg / 1000)
-    dose = _times(per_g, request.serving_mass_g)
+    dose = _times(per_g, request.serving_mass_g) if ec_mg_per_ml else None  # a dose is effective only once the effective concentration is known
     return HydrolysateCost(
         scope=COST_SCOPE, protein=_figure(protein_cost), enzymes=each, enzyme_mass_g=_figure(enzyme_mass), enzyme=_figure(enzyme_cost), total=_figure(total),
         per_g_dry_ingredient=_figure(per_g, ingredient_label), per_effective_dose=_figure(dose, ingredient_label, "ASSUMED"),  # the serving mass is the user's
@@ -299,6 +301,8 @@ def produce_hydrolysate(run_dir: str, request: HydrolysateProductionRequest) -> 
         residual_enzyme=_estimable(_residual_enzyme(summaries, conditions, notes), request.residual_enzyme_estimate),
     )
     ec = _effective_concentration([e for e in entries if request.experiment_id in (None, e.experiment.id)], request.candidate_id, request.lot_id, request.test_data, notes)
+    if ec.measured.mean is None:
+        notes.append("cost per effective dose: no effective concentration")
     observed = _observed(run_dir, request.candidate_id, request.lot_id, request.marker_peptide, request.test_data)
     marker = _marker(request, summaries, conditions, notes, observed)
     value = _potency_value(request, marker, ec)
@@ -313,6 +317,6 @@ def produce_hydrolysate(run_dir: str, request: HydrolysateProductionRequest) -> 
     )
     return HydrolysateProductionResult(
         request=request, degree_of_hydrolysis=dh, yield_chain=chain, mass_balance=balance, composition=comp, potency=potency, serving=serving,
-        cost=_cost(request, condition, chain.dry_ingredient_mg.value, chain.dry_ingredient_mg.basis or "MEASURED"), batches=_batches(entries, run_dir, request),
+        cost=_cost(request, condition, chain.dry_ingredient_mg.value, chain.dry_ingredient_mg.basis or "MEASURED", ec.measured.mean), batches=_batches(entries, run_dir, request),
         fingerprint=_fingerprints(run_dir, request.candidate_id, request.test_data), notes=notes,
     )

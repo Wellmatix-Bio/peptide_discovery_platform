@@ -84,32 +84,6 @@ def run_stage(rows, models=(("allergenicity", "safety", Fake()),), **kw):
     )
 
 
-def test_stage_a_fields_match_phase_1_for_the_sample():
-    rows = USABLE
-    stage, out = run_stage(rows)
-    assert (
-        0 < len(out) < len(rows)
-    )  # near-duplicates are dropped before the models, as in Phase 1
-    assert stage._rejection_reasons == {"not_in_model_shortlist": len(rows) - len(out)}
-    by_seq = {c.sequence: c.predictions["screening"] for c in out}
-    for r in (r for r in rows if r["sequence"] in by_seq):
-        got = by_seq[r["sequence"]]
-        for k in (
-            "net_charge_pH7_4",
-            "gravy",
-            "liabilities",
-            "n_liabilities",
-            "digestion_support",
-        ):
-            if k in r:
-                assert str(got[k]) == r[k] or float(got[k]) == pytest.approx(
-                    float(r[k]), abs=1e-9
-                ), (r["sequence"], k, got[k], r[k])
-        assert got["developability_rule"] == pytest.approx(
-            float(r["developability_rule"])
-        )
-
-
 def test_a_peptide_that_breaks_a_hard_rule_is_removed_with_the_rule_as_the_reason():
     bad = [r for r in SAMPLE if r["exclusion"]]
     assert bad

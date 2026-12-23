@@ -15,15 +15,15 @@ from food.c_discovery.generation import settings as S  # noqa: E402
 from food.pipeline.stages.generation import LINEAGE, FoodGeneration  # noqa: E402
 from food.a_proteins.protein import Protein  # noqa: E402
 from food.a_proteins.fasta import read_fasta  # noqa: E402
+from food.a_proteins.library import BUNDLED_DATA  # noqa: E402
 from food.shared.candidate import FoodPeptideCandidate  # noqa: E402
 from schemas.run_config import StageConfig  # noqa: E402
 
-FIX = Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1"
 
 
 @pytest.fixture(scope="module")
 def run_state():
-    subs, _ = read_fasta(FIX / "digestion_substrates.fasta")
+    subs, _ = read_fasta(BUNDLED_DATA / "digestion_substrates.fasta")
     proteins = [Protein(**vars(s), allergen_source=True) for s in subs]
     ctx = SimpleNamespace(proteins=proteins, seed=0)
     digested = FoodDigestion().run([], StageConfig(), ctx)

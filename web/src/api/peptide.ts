@@ -1,6 +1,7 @@
 /* The job API's four endpoints, and the two facts about them that every view depends on.
    Nothing here computes a value the API did not return. */
-import { call } from "./client";
+import { call, loadSession } from "./client";
+import { pendingSubmission } from "./submission";
 import type {
   AnyJobResultsResponse,
   CreateJobRequest,
@@ -96,8 +97,17 @@ export const STATE_EXPLANATION: Record<RunState, string> = {
     " CUDA failure, or a preempted machine.",
 };
 
-export function createJob(request: CreateJobRequest) {
-  return call<CreateJobResponse>(`${BASE}/create`, { method: "POST", body: request });
+export async function createJob(request: CreateJobRequest) {
+  const userId = loadSession()?.user.id;
+  const pending = await pendingSubmission(userId, request);
+  if (loadSession()?.user.id !== userId) throw new Error("Account changed. Please check your session.");
+  const response = await call<CreateJobResponse>(`${BASE}/create`, {
+    method: "POST", body: request, idempotencyKey: pending.key,
+  });
+  // A lost or incomplete reply is ambiguous even if the server sent a 2xx status.
+  if (!response.body?.job_id) throw new Error("No job ID received. Retry the same submission.");
+  pending.confirm();
+  return response;
 }
 
 export function jobStatus(jobId: string, signal?: AbortSignal) {

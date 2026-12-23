@@ -780,6 +780,13 @@ TestRouteA::test_run_returns_candidate_per_population_member` needs the ESM weig
 Measured in a clean checkout of the commit, with no `model_store/model_weights`:
 `DEV_MODE=true python .github/check_baseline.py` gives 709 passed, 4 failed, 27 skipped.
 
+## Baseline after PR #64
+
+[CI on merge 57e27a9](https://github.com/Wellmatix-Bio/peptide_discovery_platform/actions/runs/49115986615/job/151086242124)
+recorded 739 passed, 4 failed, 27 skipped and zero collection errors. The new
+retry coverage added 30 passes. The four weight-dependent failures above remain
+unchanged. Accounts and web tests run separately from this count.
+
 ## Three defects found by retesting, and one test that was pinning the first
 
 ### A retry started a second GPU job that read the first run's config out from under it
@@ -799,8 +806,15 @@ create happens and returns the new job's name -- so the defect was written down 
 expectation. It is rewritten, not deleted: a test that pins a bug is worth keeping as the record
 of what was believed, with the belief corrected.
 
-The remaining window is a read-then-write, so two creates racing inside one instant can still
-both pass. Marked `shortcut:` in the code, with the upgrade named (a GCS precondition write).
+PR #64 reserves one create attempt per request ID using a conditional write to
+`requests/<request_id>/claim`. The worker waits for its separate configuration.
+After an uncertain reply, the API looks for the original job for up to 60 seconds,
+then returns 409 if the outcome is still unclear. A later retry can recover the job.
+Age alone never releases a reservation. Only a definite refusal permits another create.
+
+The [accounts proxy](../services/accounts/README.md#retrying-a-run) also needs a
+stable key from the browser. Otherwise a manual retry receives a new request ID
+and the API treats it as an independent run.
 
 ### The cosmetic form refused requests the API accepts, with no way to fix them
 

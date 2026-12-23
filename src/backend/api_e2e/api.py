@@ -291,6 +291,121 @@ def job_name(job_id):
     return job_id
 
 
+CLAIM_WAIT_SECONDS = 60  # how long a call looks for a job another call (or its own lost reply) may have created before answering 409
+CREATE_RETRY_WAIT_SECONDS = 3  # between two looks for that job, so Vertex's job list can catch up
+#: Errors after which the job may or may not exist: every server-side failure (deadline, unavailable, internal, UNKNOWN, ...) and a cancelled call. Any other Google error means Vertex refused it.
+_CREATE_UNSURE = (ServerError, Cancelled)
+
+#: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
+#:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another
+#:   `job <full job name> <fingerprint>`      Vertex made the job; its config may still need publishing
+#:   `rejected <unix seconds> <fingerprint>`  Vertex refused the create, so no job exists and a new reservation may follow
+#: `failed` and `creating <seconds>` with no fingerprint come from earlier versions; they are read like `creating`.
+#: Nothing, however old, turns `creating` back into permission to create: only a lookup can resolve it.
+
+
+def _fingerprint(*parts) -> str:
+    """Identifies what the caller asked for, so a request_id reused for something else is refused rather than given the first request's job."""
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _read_claim(path: str) -> tuple[list[str], str | None]:
+    try:
+        text, version = storage.read_text_versioned(path)
+    except FileNotFoundError:
+        return [], None
+    return text.split(), version
+
+
+def _same_request(claim: list[str], fingerprint: str) -> None:
+    if len(claim) > 2 and claim[2] != fingerprint:
+        raise HTTPException(409, "This request_id was already used for a different request")
+
+
+def _claim_request(path: str, fingerprint: str) -> bool:
+    """True only for the one call that wrote the claim, the sole call allowed to send create_custom_job; False for every other call, whatever the claim's age."""
+    claim, version = _read_claim(path)
+    if version is not None and claim[:1] != ["rejected"]:
+        return False
+    return storage.write_text_if_version(path, f"creating {int(time.time())} {fingerprint}", version)  # atomic on GCS: of two simultaneous claims one gets False
+
+
+def _reject_claim(path: str, fingerprint: str) -> None:
+    """Vertex refused the create. Conditional, so a late writer cannot overwrite a claim that has moved on."""
+    try:
+        claim, version = _read_claim(path)
+        if claim[:1] == ["creating"]:
+            storage.write_text_if_version(path, f"rejected {int(time.time())} {fingerprint}", version)
+    except Exception:
+        logging.exception("Could not record the refusal in %s", path)
+
+
+def _record_job(path: str, name: str, fingerprint: str) -> str:
+    """Keep the job name in the claim so a failed config upload or a restart can finish the same job; the name already recorded wins."""
+    for _ in range(3):
+        claim, version = _read_claim(path)
+        if claim[:1] == ["job"]:
+            return claim[1]
+        if storage.write_text_if_version(path, f"job {name} {fingerprint}", version):
+            return name
+    return name
+
+
+def _request_key(request_id: str) -> str:
+    """The job label that identifies a request_id exactly; the `request-id` label is lower-cased, cleaned and cut to 63 characters, so two ids can share it."""
+    return hashlib.sha256(request_id.encode()).hexdigest()[:40]
+
+
+def _known_job(client, parent: str, pipeline: str, request_id: str, claim_path: str, fingerprint: str, staged) -> str | None:
+    """The full name of the job this request started, from its claim, its published config or Vertex's list (finished jobs included), or None. Never creates."""
+    claim, _ = _read_claim(claim_path)
+    _same_request(claim, fingerprint)
+    if claim[:1] == ["job"]:
+        return claim[1]
+    if (name := staged()) is not None:
+        return name
+    labels = f'labels.request-key="{_request_key(request_id)}" AND labels.pipeline="{pipeline}"'
+    try:
+        found = list(client.list_custom_jobs(request={"parent": parent, "filter": labels}))
+    except GoogleAPICallError as exc:
+        logging.warning("Could not list jobs for %s: %s", request_id, exc)
+        return None
+    if len(found) > 1:
+        raise HTTPException(409, f"Request {request_id} matches more than one Vertex job; it needs review: {', '.join(j.name for j in found)}")
+    return _record_job(claim_path, found[0].name, fingerprint) if found else None
+
+
+def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: dict, claim_path: str, fingerprint: str, staged) -> str:
+    """The full name of the request's Vertex job. Only the call that wins the claim sends create_custom_job, once; every other path, and the winner after a create that did not answer, only looks the job up."""
+    if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
+        return name  # a job from before claims existed, or one another call just made
+    if _claim_request(claim_path, fingerprint):
+        try:
+            job = client.create_custom_job(parent=parent, custom_job=custom_job, retry=None)  # retry=None: the client must not resend it either
+        except GoogleAuthError:
+            _reject_claim(claim_path, fingerprint)  # raised before anything was sent
+            raise
+        except GoogleAPICallError as exc:
+            if not isinstance(exc, _CREATE_UNSURE):
+                _reject_claim(claim_path, fingerprint)
+                raise
+            logging.warning("create_custom_job for %s did not answer: %s", request_id, exc)
+        except Exception:
+            logging.exception("create_custom_job for %s failed in an unknown way", request_id)
+        else:
+            try:
+                return _record_job(claim_path, job.name, fingerprint)
+            except Exception:
+                logging.exception("Could not record job %s in %s", job.name, claim_path)
+                return job.name
+    for attempt in range(int(CLAIM_WAIT_SECONDS // CREATE_RETRY_WAIT_SECONDS) + 1):
+        if attempt:
+            time.sleep(CREATE_RETRY_WAIT_SECONDS)
+        if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
+            return name
+    raise HTTPException(409, f"The job for request {request_id} may still be being created; send the request again in a moment. Do not start a new request.")
+
+
 @app.post("/api/v1/jobs/create", response_model=CreateJobResponse, status_code=202)
 def create_job(request: CreateJobRequest):
     parent = f"projects/{required('VERTEX_CLOUD_PROJECT')}/locations/{required('VERTEX_LOCATION')}"
@@ -1714,121 +1829,6 @@ def _create_local_food_job(
             stderr=subprocess.STDOUT,
         )
     return _food_response(request, fi, LOCAL_JOB_PREFIX + run_id, run_dir)
-
-
-CLAIM_WAIT_SECONDS = 60  # how long a call looks for a job another call (or its own lost reply) may have created before answering 409
-CREATE_RETRY_WAIT_SECONDS = 3  # between two looks for that job, so Vertex's job list can catch up
-#: Errors after which the job may or may not exist: every server-side failure (deadline, unavailable, internal, UNKNOWN, ...) and a cancelled call. Any other Google error means Vertex refused it.
-_CREATE_UNSURE = (ServerError, Cancelled)
-
-#: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
-#:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another
-#:   `job <full job name> <fingerprint>`      Vertex made the job; its config may still need publishing
-#:   `rejected <unix seconds> <fingerprint>`  Vertex refused the create, so no job exists and a new reservation may follow
-#: `failed` and `creating <seconds>` with no fingerprint come from earlier versions; they are read like `creating`.
-#: Nothing, however old, turns `creating` back into permission to create: only a lookup can resolve it.
-
-
-def _fingerprint(*parts) -> str:
-    """Identifies what the caller asked for, so a request_id reused for something else is refused rather than given the first request's job."""
-    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
-
-
-def _read_claim(path: str) -> tuple[list[str], str | None]:
-    try:
-        text, version = storage.read_text_versioned(path)
-    except FileNotFoundError:
-        return [], None
-    return text.split(), version
-
-
-def _same_request(claim: list[str], fingerprint: str) -> None:
-    if len(claim) > 2 and claim[2] != fingerprint:
-        raise HTTPException(409, "This request_id was already used for a different request")
-
-
-def _claim_request(path: str, fingerprint: str) -> bool:
-    """True only for the one call that wrote the claim, the sole call allowed to send create_custom_job; False for every other call, whatever the claim's age."""
-    claim, version = _read_claim(path)
-    if version is not None and claim[:1] != ["rejected"]:
-        return False
-    return storage.write_text_if_version(path, f"creating {int(time.time())} {fingerprint}", version)  # atomic on GCS: of two simultaneous claims one gets False
-
-
-def _reject_claim(path: str, fingerprint: str) -> None:
-    """Vertex refused the create. Conditional, so a late writer cannot overwrite a claim that has moved on."""
-    try:
-        claim, version = _read_claim(path)
-        if claim[:1] == ["creating"]:
-            storage.write_text_if_version(path, f"rejected {int(time.time())} {fingerprint}", version)
-    except Exception:
-        logging.exception("Could not record the refusal in %s", path)
-
-
-def _record_job(path: str, name: str, fingerprint: str) -> str:
-    """Keep the job name in the claim so a failed config upload or a restart can finish the same job; the name already recorded wins."""
-    for _ in range(3):
-        claim, version = _read_claim(path)
-        if claim[:1] == ["job"]:
-            return claim[1]
-        if storage.write_text_if_version(path, f"job {name} {fingerprint}", version):
-            return name
-    return name
-
-
-def _request_key(request_id: str) -> str:
-    """The job label that identifies a request_id exactly; the `request-id` label is lower-cased, cleaned and cut to 63 characters, so two ids can share it."""
-    return hashlib.sha256(request_id.encode()).hexdigest()[:40]
-
-
-def _known_job(client, parent: str, pipeline: str, request_id: str, claim_path: str, fingerprint: str, staged) -> str | None:
-    """The full name of the job this request started, from its claim, its published config or Vertex's list (finished jobs included), or None. Never creates."""
-    claim, _ = _read_claim(claim_path)
-    _same_request(claim, fingerprint)
-    if claim[:1] == ["job"]:
-        return claim[1]
-    if (name := staged()) is not None:
-        return name
-    labels = f'labels.request-key="{_request_key(request_id)}" AND labels.pipeline="{pipeline}"'
-    try:
-        found = list(client.list_custom_jobs(request={"parent": parent, "filter": labels}))
-    except GoogleAPICallError as exc:
-        logging.warning("Could not list jobs for %s: %s", request_id, exc)
-        return None
-    if len(found) > 1:
-        raise HTTPException(409, f"Request {request_id} matches more than one Vertex job; it needs review: {', '.join(j.name for j in found)}")
-    return _record_job(claim_path, found[0].name, fingerprint) if found else None
-
-
-def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: dict, claim_path: str, fingerprint: str, staged) -> str:
-    """The full name of the request's Vertex job. Only the call that wins the claim sends create_custom_job, once; every other path, and the winner after a create that did not answer, only looks the job up."""
-    if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
-        return name  # a job from before claims existed, or one another call just made
-    if _claim_request(claim_path, fingerprint):
-        try:
-            job = client.create_custom_job(parent=parent, custom_job=custom_job, retry=None)  # retry=None: the client must not resend it either
-        except GoogleAuthError:
-            _reject_claim(claim_path, fingerprint)  # raised before anything was sent
-            raise
-        except GoogleAPICallError as exc:
-            if not isinstance(exc, _CREATE_UNSURE):
-                _reject_claim(claim_path, fingerprint)
-                raise
-            logging.warning("create_custom_job for %s did not answer: %s", request_id, exc)
-        except Exception:
-            logging.exception("create_custom_job for %s failed in an unknown way", request_id)
-        else:
-            try:
-                return _record_job(claim_path, job.name, fingerprint)
-            except Exception:
-                logging.exception("Could not record job %s in %s", job.name, claim_path)
-                return job.name
-    for attempt in range(int(CLAIM_WAIT_SECONDS // CREATE_RETRY_WAIT_SECONDS) + 1):
-        if attempt:
-            time.sleep(CREATE_RETRY_WAIT_SECONDS)
-        if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
-            return name
-    raise HTTPException(409, f"The job for request {request_id} may still be being created; send the request again in a moment. Do not start a new request.")
 
 
 def _create_vertex_food_job(

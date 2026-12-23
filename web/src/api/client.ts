@@ -68,6 +68,7 @@ export function describe(status: number, body: unknown, fallback: string): strin
 type Options = {
   method?: string;
   body?: unknown;
+  idempotencyKey?: string;
   /* Statuses that are answers rather than failures, returned instead of thrown. */
   accept?: number[];
   /* False for the public auth routes, whose 401 is a refusal and not a dead session. */
@@ -80,6 +81,7 @@ export async function call<T>(path: string, options: Options = {}): Promise<{ st
   const headers: Record<string, string> = { Accept: "application/json" };
   const stored = session ? loadSession() : null;
   if (stored) headers.Authorization = `Bearer ${stored.token}`;
+  if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   let response: Response;

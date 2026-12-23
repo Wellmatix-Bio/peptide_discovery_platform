@@ -119,10 +119,13 @@ def proxied(settings):
         yield client, token
 
 
-def submit(client, token, name="my first run"):
+def submit(client, token, name="my first run", *, key=None):
+    headers = bearer(token)
+    if key is not None:
+        headers["Idempotency-Key"] = key
     return client.post(
         "/api/peptide/api/v1/jobs/create",
-        headers={**bearer(token), "Content-Type": "application/json"},
+        headers=headers,
         json={"request_id": name, "stages": {}},
     )
 
@@ -167,6 +170,31 @@ def test_resubmitting_the_same_name_still_gets_a_fresh_request_id(proxied):
     submit(client, token, name="again")
     submit(client, token, name="again")
     assert seen_request_ids[0] != seen_request_ids[1]
+
+
+def test_retry_keeps_the_upstream_id_across_workers_and_distinct_runs_do_not(proxied, settings):
+    client, token = proxied
+    key = "ab" * 16
+    assert submit(client, token, key=key).status_code == 202
+    # A retry may reach a different process, including after a response is lost.
+    other = create_app(settings, transports={"peptide": httpx.ASGITransport(app=api)})
+    with TestClient(other) as worker:
+        assert submit(worker, token, key=key).status_code == 202
+    assert submit(client, token, key="cd" * 16).status_code == 202
+    second = register(client, email="grace@example.org")["token"]
+    assert submit(client, second, key=key).status_code == 202
+    original, retry, fresh, other_user = seen_request_ids
+    assert original == retry
+    assert original.startswith(namespace(1)) and other_user.startswith(namespace(2))
+    assert len({original, fresh, other_user}) == 3
+    assert key not in original
+
+
+@pytest.mark.parametrize("key", ["", "abc", "a" * 33, "../" + "a" * 29])
+def test_invalid_retry_key_does_not_silently_start_a_new_job(proxied, key):
+    client, token = proxied
+    assert submit(client, token, key=key).status_code == 400
+    assert not seen_request_ids
 
 
 # --- exception 1: ownership ----------------------------------------------------------------------

@@ -299,7 +299,8 @@ _CREATE_UNSURE = (ServerError, Cancelled)
 #: The claim file of a request is the durable record of its ONE create_custom_job call, as space-separated text:
 #:   `creating <unix seconds> <fingerprint>`  reserved: the create may have reached Vertex, so nobody sends another
 #:   `job <full job name> <fingerprint>`      Vertex made the job; its config may still need publishing
-#:   `rejected <unix seconds> <fingerprint>`  Vertex refused the create, so no job exists and a new reservation may follow
+#:   `refused <unix seconds> <fingerprint>`   definite refusal for Food
+#:   `rejected <unix seconds> <fingerprint>`  definite refusal elsewhere, uncertain outcome on older Food releases
 #: `failed` and `creating <seconds>` with no fingerprint come from earlier versions; they are read like `creating`.
 #: Nothing, however old, turns `creating` back into permission to create: only a lookup can resolve it.
 
@@ -322,20 +323,22 @@ def _same_request(claim: list[str], fingerprint: str) -> None:
         raise HTTPException(409, "This request_id was already used for a different request")
 
 
-def _claim_request(path: str, fingerprint: str) -> bool:
+def _claim_request(path: str, fingerprint: str, refusal_marker: str) -> bool:
     """True only for the one call that wrote the claim, the sole call allowed to send create_custom_job; False for every other call, whatever the claim's age."""
     claim, version = _read_claim(path)
-    if version is not None and claim[:1] != ["rejected"]:
+    # Another caller can write a different request while we are looking for a job.
+    _same_request(claim, fingerprint)
+    if version is not None and (len(claim) != 3 or claim[0] != refusal_marker):
         return False
     return storage.write_text_if_version(path, f"creating {int(time.time())} {fingerprint}", version)  # atomic on GCS: of two simultaneous claims one gets False
 
 
-def _reject_claim(path: str, fingerprint: str) -> None:
+def _reject_claim(path: str, fingerprint: str, refusal_marker: str) -> None:
     """Vertex refused the create. Conditional, so a late writer cannot overwrite a claim that has moved on."""
     try:
         claim, version = _read_claim(path)
-        if claim[:1] == ["creating"]:
-            storage.write_text_if_version(path, f"rejected {int(time.time())} {fingerprint}", version)
+        if len(claim) == 3 and claim[0] == "creating" and claim[2] == fingerprint:
+            storage.write_text_if_version(path, f"{refusal_marker} {int(time.time())} {fingerprint}", version)
     except Exception:
         logging.exception("Could not record the refusal in %s", path)
 
@@ -344,6 +347,7 @@ def _record_job(path: str, name: str, fingerprint: str) -> str:
     """Keep the job name in the claim so a failed config upload or a restart can finish the same job; the name already recorded wins."""
     for _ in range(3):
         claim, version = _read_claim(path)
+        _same_request(claim, fingerprint)
         if claim[:1] == ["job"]:
             return claim[1]
         if storage.write_text_if_version(path, f"job {name} {fingerprint}", version):
@@ -379,15 +383,17 @@ def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: 
     """The full name of the request's Vertex job. Only the call that wins the claim sends create_custom_job, once; every other path, and the winner after a create that did not answer, only looks the job up."""
     if (name := _known_job(client, parent, pipeline, request_id, claim_path, fingerprint, staged)) is not None:
         return name  # a job from before claims existed, or one another call just made
-    if _claim_request(claim_path, fingerprint):
+    # An old Food "rejected" record may still have a live job. Only look those up.
+    refusal_marker = "refused" if pipeline == "food" else "rejected"
+    if _claim_request(claim_path, fingerprint, refusal_marker):
         try:
             job = client.create_custom_job(parent=parent, custom_job=custom_job, retry=None)  # retry=None: the client must not resend it either
         except GoogleAuthError:
-            _reject_claim(claim_path, fingerprint)  # raised before anything was sent
+            _reject_claim(claim_path, fingerprint, refusal_marker)  # raised before anything was sent
             raise
         except GoogleAPICallError as exc:
             if not isinstance(exc, _CREATE_UNSURE):
-                _reject_claim(claim_path, fingerprint)
+                _reject_claim(claim_path, fingerprint, refusal_marker)
                 raise
             logging.warning("create_custom_job for %s did not answer: %s", request_id, exc)
         except Exception:
@@ -395,6 +401,8 @@ def _start_job(client, parent: str, pipeline: str, request_id: str, custom_job: 
         else:
             try:
                 return _record_job(claim_path, job.name, fingerprint)
+            except HTTPException:
+                raise
             except Exception:
                 logging.exception("Could not record job %s in %s", job.name, claim_path)
                 return job.name

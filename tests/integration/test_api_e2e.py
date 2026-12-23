@@ -624,6 +624,20 @@ def test_a_create_that_did_not_answer_is_never_sent_again(service, monkeypatch):
     assert attempts[0]["retry"] is None  # the client does not resend it either
 
 
+def test_a_rejection_for_other_inputs_during_lookup_cannot_authorize_create(service, monkeypatch):
+    client, sdk, _, objects, calls, payload = service
+    path = "gs://test/artifacts/requests/" + payload["request_id"] + "/claim"
+
+    def lookup(request):
+        objects[path] = "rejected 1 other-fingerprint"
+        return []
+
+    monkeypatch.setattr(sdk, "list_custom_jobs", lookup)
+    assert client.post("/api/v1/jobs/create", json=payload).status_code == 409
+    assert calls == []
+    assert objects[path] == "rejected 1 other-fingerprint"
+
+
 def test_a_create_that_vertex_refused_releases_the_claim_for_a_corrected_request(service, monkeypatch):
     client, sdk, job, objects, calls, payload = service
     refused = []

@@ -322,32 +322,73 @@ def test_unknown_create_remains_reserved_until_the_original_job_is_visible(submi
     assert len(client.created) == 1 and client.created[0]["retry"] is None
 
 
-def test_a_rejected_claim_lets_the_same_request_reserve_and_create_again(submission):
+def test_a_definite_food_refusal_lets_the_same_request_reserve_and_create_again(submission):
     client, objects, _, job = submission
     request = api.FoodCreateRequest.model_validate(BODY)
     fingerprint = api._fingerprint("food", request.model_dump(exclude={"request_id"}))
-    objects[FOLDER + "claim"] = f"rejected 1 {fingerprint}"
+    objects[FOLDER + "claim"] = f"refused 1 {fingerprint}"
     response = client.post(f"{BASE}/create", json=BODY)
     assert response.status_code == 202 and response.json()["job_id"] == JOB
     assert len(client.created) == 1
     assert objects[FOLDER + "claim"].startswith("job ")
 
 
-def test_claim_refused_for_another_request_during_lookup_is_not_reopened(submission):
-    client, objects, *_ = submission
+def test_legacy_rejection_can_only_recover_the_original_job(submission):
+    client, objects, _, job = submission
+    request = api.FoodCreateRequest.model_validate(BODY)
+    fingerprint = api._fingerprint("food", request.model_dump(exclude={"request_id"}))
+    objects[FOLDER + "claim"] = f"rejected 1 {fingerprint}"
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    client.sdk.listed.append(job)
+    response = client.post(f"{BASE}/create", json=BODY)
+    assert response.status_code == 202 and response.json()["job_id"] == job.name
+    assert client.created == []
+
+
+@pytest.mark.parametrize("marker", ["refused", "rejected"])
+@pytest.mark.parametrize("visible", [False, True])
+def test_another_request_claim_during_lookup_is_not_overwritten(submission, marker, visible):
+    client, objects, _, job = submission
+    other = f"{marker} 1 other-fingerprint"
 
     def lookup(request):
-        objects[FOLDER + "claim"] = "refused 1 other-fingerprint"
-        return []
+        objects[FOLDER + "claim"] = other
+        return [job] if visible else []
 
     client.sdk.list_custom_jobs = lookup
+    assert client.post(f"{BASE}/create", json=BODY).status_code == 409
+    assert client.created == []
+    assert objects[FOLDER + "claim"] == other
+
+
+@pytest.mark.parametrize("late_refusal", [False, True])
+def test_a_late_create_result_cannot_replace_another_requests_claim(submission, late_refusal):
+    client, objects, _, job = submission
+    other = "creating 1 other-fingerprint"
+
+    def create(**kwargs):
+        objects[FOLDER + "claim"] = other
+        if late_refusal:
+            raise InvalidArgument("refused")
+        return job
+
+    client.sdk.create_custom_job = create
+    response = client.post(f"{BASE}/create", json=BODY)
+    assert response.status_code == (502 if late_refusal else 409)
+    assert objects[FOLDER + "claim"] == other
+    assert FOLDER + "config.json" not in objects
+
+
+def test_a_refusal_without_a_fingerprint_cannot_authorize_a_new_job(submission):
+    client, objects, *_ = submission
+    objects[FOLDER + "claim"] = "refused 1"
     assert client.post(f"{BASE}/create", json=BODY).status_code == 409
     assert client.created == []
 
 
 @pytest.mark.parametrize("refusal", [InvalidArgument, FailedPrecondition, PermissionDenied, Unauthenticated])
 def test_a_definite_refusal_allows_a_new_attempt_on_client_retry(submission, refusal):
-    client, *_ = submission
+    client, objects, *_ = submission
     original_create = client.sdk.create_custom_job
 
     def create(**kwargs):
@@ -356,6 +397,7 @@ def test_a_definite_refusal_allows_a_new_attempt_on_client_retry(submission, ref
 
     client.sdk.create_custom_job = create
     assert client.post(f"{BASE}/create", json=BODY).status_code == 502 and len(client.created) == 1
+    assert objects[FOLDER + "claim"].startswith("refused ")
     client.sdk.create_custom_job = original_create
     response = client.post(f"{BASE}/create", json=BODY)
     assert response.status_code == 202 and response.json()["job_id"] == JOB

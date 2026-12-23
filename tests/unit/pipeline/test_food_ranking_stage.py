@@ -28,16 +28,8 @@ from schemas.run_config import StageConfig  # noqa: E402
 FIX = Path(__file__).resolve().parents[2] / "fixtures" / "food" / "phase1"
 
 
-def read(name):
-    with open(FIX / name, encoding="utf-8") as f:
-        return list(csv.DictReader(f))
-
-
-POOL, RANKED, SHORTLIST = (
-    read("screening_scored.csv"),
-    read("ranked_candidates.csv"),
-    read("biology_shortlist.csv"),
-)
+with open(FIX / "screening_scored.csv", encoding="utf-8") as f:
+    POOL = list(csv.DictReader(f))
 
 #: The stage A columns of Phase 1 (what s05 writes); nothing derived is passed in.
 SCREEN = [

@@ -25,7 +25,7 @@ jobs:
       - name: Install the accounts service and test tooling
         run: |
           python -m pip install --upgrade pip
-          pip install -r services/accounts/requirements.txt pytest pyyaml
+          pip install -r services/accounts/requirements.txt pytest pyyaml "pypdf>=6,<7"
 
       - name: Accounts suite
         # Must be green. Every one of these is a guard on the only route to an API with no

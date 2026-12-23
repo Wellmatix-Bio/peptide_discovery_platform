@@ -2304,7 +2304,7 @@ export interface components {
         EffectiveConcentration: {
             /**
              * Derivation
-             * @description How it was found: a 4-parameter logistic EC50 needs 5 or more concentrations, else the minimum effective concentration.
+             * @description How it was found: a 4-parameter logistic EC50 needs 5 or more concentrations, lies inside the tested range and a response of 1.5 x the vehicle mean, else the minimum effective concentration.
              */
             derivation: ("EC50" | "minimum_effective_concentration") | null;
             fit?: components["schemas"]["EcFit"] | null;

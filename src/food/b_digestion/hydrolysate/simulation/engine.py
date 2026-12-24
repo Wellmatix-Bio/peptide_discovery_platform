@@ -7,6 +7,7 @@ cannot be cleaved again. Each bond's rate is scaled by a fixed MEROPS P1-P1' wei
 evaluated once on the intact protein (not re-evaluated at fragment termini).
 """
 
+import math
 from collections import defaultdict
 
 import numpy as np
@@ -103,6 +104,12 @@ def simulate_hydrolysis(
         raise ValueError("temperature, ph, time and dose need one entry per stage")
     if any(len(e) != len(d) for e, d in zip(enzymes, dose)):
         raise ValueError("each stage needs one dose per enzyme")
+    finite = lambda *xs: all(math.isfinite(x) for x in xs)
+    if not (finite(substrate_concentration) and substrate_concentration > 0):  # the same limits as a HydrolysisCondition: a value outside them gives an impossible DH
+        raise ValueError("substrate_concentration must be a finite number above 0")
+    for T, pH, t, ds in zip(temperature, ph, time, dose):
+        if not (finite(T, pH, t, *ds) and T > -273.15 and 0 <= pH <= 14 and t >= 0 and all(d >= 0 for d in ds)):
+            raise ValueError("each stage needs a finite temperature above -273.15 C, pH 0 to 14, time of 0 or more and doses of 0 or more")
     unknown = {e for stage in enzymes for e in stage} - PROTEASES.keys()
     if unknown:
         raise ValueError(f"unknown enzymes: {sorted(unknown)}")

@@ -9,7 +9,7 @@ from backend.api_e2e import api
 
 URL = "/api/v1/food/hydrolysate/inverse-design"
 SEQUENCE = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV" * 3  # 210 residues
-BODY = {"sequence": SEQUENCE, "pathway": "gastric_to_intestinal", "target_dh_pct": 30}
+BODY = {"sequence": SEQUENCE, "pathway": "gastric_to_intestinal", "target_dh_pct": 15}
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def test_a_reachable_target_is_a_hit_with_conditions_for_each_stage_inside_the_b
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "hit" and body["success"] is True and body["edits"] == [] and body["edited_sequence"] is None
-    assert abs(body["predicted_dh_pct"] - 30) <= 1 and body["error_pp"] == pytest.approx(abs(body["predicted_dh_pct"] - 30))
+    assert abs(body["predicted_dh_pct"] - 15) <= 1 and body["error_pp"] == pytest.approx(abs(body["predicted_dh_pct"] - 15))
     assert [s["enzymes"] for s in body["stages"]] == [["pepsin"], ["trypsin", "chymotrypsin"]]
     for stage, bounds in zip(body["stages"], body["bounds"]):
         for key in ("ph", "temperature_c", "time_min", "enzyme_ratio_pct"):
@@ -82,3 +82,12 @@ def test_the_sequence_is_cleaned_and_swaps_are_not_tried_when_conditions_suffice
 )
 def test_a_bad_request_is_a_422(client, over):
     assert client.post(URL, json={**BODY, **over}).status_code == 422
+
+
+def test_a_target_above_the_ceiling_with_no_swaps_is_answered_with_the_ceiling_before_any_search(client):
+    ceiling = client.post(URL, json=BODY).json()["ceiling_dh_pct"]
+    above = client.post(URL, json={**BODY, "target_dh_pct": ceiling + 5}).json()
+    assert above["status"] == "target_above_reachable" and above["success"] is False and above["edits"] == []
+    assert above["ceiling_dh_pct"] == pytest.approx(ceiling) and above["predicted_dh_pct"] == pytest.approx(ceiling)
+    assert above["forward_model_calls"] < 2600  # the ceiling search only: the target search was not run
+

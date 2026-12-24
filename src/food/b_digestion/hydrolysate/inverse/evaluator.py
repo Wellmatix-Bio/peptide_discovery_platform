@@ -5,6 +5,8 @@ from .core import Evaluator
 S0 = 1000.0                                            # nominal substrate mg/L; only the dose/substrate ratio matters
 PH_RANGE = {"pepsin": (1.5, 4.0), "trypsin": (6.0, 9.0), "chymotrypsin": (6.0, 9.0)}   # placeholders: set your real limits
 T_RANGE, TIME_RANGE, ES_RANGE = (25.0, 60.0), (5.0, 1440.0), (5e-4, 5e-2)
+# Mean of the three listed prices found online in 2026 (pepsin ~1.6, trypsin ~1.0, chymotrypsin ~2.3 USD/g; one supplier each, unverified, grade and activity differ): a placeholder to replace with supplier quotes.
+ENZYME_PRICE_PER_G = 1.6
 
 
 class EngineEvaluator(Evaluator):
@@ -16,6 +18,16 @@ class EngineEvaluator(Evaluator):
     def bounds(self, pathway):
         return [[(max(PH_RANGE[e][0] for e in st), min(PH_RANGE[e][1] for e in st)), T_RANGE, TIME_RANGE, ES_RANGE]
                 for st in PATHWAYS[pathway]]
+
+    def enzyme_spend(self, pathway, conditions):
+        """Enzyme cost per g of protein (USD): the enzyme ratio of every stage, once per enzyme of it, at the average price."""
+        return sum(c[3] * len(st) * ENZYME_PRICE_PER_G for c, st in zip(conditions, PATHWAYS[pathway]))
+
+    def cost(self, pathway, conditions):
+        """Enzyme spend over its maximum plus total time over its maximum (0 to 2): (loading x price) / max + time / max time."""
+        stages = PATHWAYS[pathway]
+        most = ES_RANGE[1] * sum(len(st) for st in stages) * ENZYME_PRICE_PER_G
+        return self.enzyme_spend(pathway, conditions) / most + sum(c[2] for c in conditions) / (TIME_RANGE[1] * len(stages))
 
     def dh(self, sequence, pathway, conditions, edits=()):
         seq = list(sequence)

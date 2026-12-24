@@ -1448,7 +1448,8 @@ class InverseDesignResponse(BaseModel):
     success: bool
     pathway: PathwayId
     target_dh_pct: float
-    predicted_dh_pct: float = Field(description="The forward model's prediction for the returned conditions and edits, not a measurement.")
+    predicted_dh_pct: float = Field(description="The forward model's prediction for the returned conditions and edits, not a measurement. When the target is above the ceiling and no swaps are allowed, this is the ceiling and the conditions are the ones that reach it.")
+    ceiling_dh_pct: float = Field(description="The highest degree of hydrolysis this protein and pathway reach within the condition bounds, without swaps (a forward-model prediction). It is checked before the search: a target above it with `max_edits` 0 is answered at once as `target_above_reachable`.")
     error_pp: float = Field(description="Distance of the prediction from the target, in percentage points.")
     stages: list[InverseDesignStage]
     edits: list[InverseDesignEdit]
@@ -1461,7 +1462,7 @@ class InverseDesignResponse(BaseModel):
 
 INVERSE_NOTES = [
     "The degree of hydrolysis is the simulation's prediction, not a measurement; the design adds no error estimate of its own.",
-    "The only objective is the degree of hydrolysis: peptide sizes, bioactivity, cost, taste and safety are not considered.",
+    "The target degree of hydrolysis is the objective, and among designs inside its 1 percentage point window the cheapest is kept; the cost counts only enzyme ratio and time, at one average enzyme price for all enzymes (a placeholder). Peptide sizes, bioactivity, taste and safety are not considered.",
     "The condition bounds are working placeholders, not laboratory limits, and the stages of a two-stage pathway are searched without any link between them.",
     "Swaps are single-residue substitutions chosen greedily; whether the swapped protein can be made, folds or stays functional is not checked.",
 ]
@@ -1486,6 +1487,7 @@ def run_hydrolysate_inverse_design(request: InverseDesignRequest):
         pathway=request.pathway,
         target_dh_pct=request.target_dh_pct,
         predicted_dh_pct=100 * result.predicted_dh,
+        ceiling_dh_pct=100 * result.ceiling,
         error_pp=100 * result.error,
         stages=[
             InverseDesignStage(enzymes=enzymes, ph=ph, temperature_c=temperature, time_min=minutes, enzyme_ratio_pct=100 * ratio)

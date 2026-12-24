@@ -787,6 +787,16 @@ recorded 739 passed, 4 failed, 27 skipped and zero collection errors. The new
 retry coverage added 30 passes. The four weight-dependent failures above remain
 unchanged. Accounts and web tests run separately from this count.
 
+## Baseline after the Food and hydrolysate work
+
+Measured in a clean copy of the tracked and not-ignored files, with no `model_store/model_weights`:
+`DEV_MODE=true python .github/check_baseline.py` gives 1371 passed, 4 failed, 32 skipped and zero
+collection errors. The Food, hydrolysate and inverse-design suites account for the rise from 739.
+The Food protein library and test fixtures are now tracked, so those tests no longer depend on
+ignored files, and the Phase 1 reference, dossier and decoy tests are retired. The same four
+weight-dependent failures remain: `TestRouteA::test_run_returns_candidate_per_population_member`
+and three `test_skin_sensitization_predictor.py` tests.
+
 ## Three defects found by retesting, and one test that was pinning the first
 
 ### A retry started a second GPU job that read the first run's config out from under it

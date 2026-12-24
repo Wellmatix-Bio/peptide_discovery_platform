@@ -55,16 +55,16 @@ def test_bad_input_is_refused(call, message):
 
 
 def test_the_inverse_design_reaches_a_target_dh_within_the_tolerance():
-    d = design(EngineEvaluator(), PROTEIN, "pepsin_only", 0.20)
+    d = design(EngineEvaluator(), PROTEIN, "pepsin_only", 0.05)
     assert d.success and d.status == "hit" and d.edits == []
-    assert abs(d.predicted_dh - 0.20) <= TOL
+    assert abs(d.predicted_dh - 0.05) <= TOL
     ph, temp, minutes, ratio = d.conditions[0]
     assert (1.5 <= ph <= 4.0) and (25 <= temp <= 60) and (5 <= minutes <= 1440) and (5e-4 <= ratio <= 5e-2)  # inside the bounds of the evaluator
 
 
 def test_the_design_is_what_the_forward_model_predicts():
     ev = EngineEvaluator()
-    d = design(ev, PROTEIN, "gastric_to_intestinal", 0.30)
+    d = design(ev, PROTEIN, "gastric_to_intestinal", 0.15)
     assert ev.dh(PROTEIN, "gastric_to_intestinal", d.conditions) == pytest.approx(d.predicted_dh)
 
 
@@ -112,3 +112,35 @@ def test_every_named_pathway_runs_in_the_evaluator_bounds():
     assert set(PATHWAYS) >= {"pepsin_only", "intestinal", "gastric_to_intestinal"}
     for pathway in PATHWAYS:
         assert len(ev.bounds(pathway)) == len(PATHWAYS[pathway])
+
+
+def test_the_ceiling_is_the_most_the_conditions_reach_and_a_target_above_it_is_refused_before_the_search():
+    ev, rng = EngineEvaluator(), __import__("numpy").random.default_rng(0)
+    bounds = ev.bounds("pepsin_only")
+    d = design(ev, PROTEIN, "pepsin_only", 0.5)
+    assert d.status == "target_above_reachable" and not d.success and d.predicted_dh == d.ceiling and d.edits == []
+    assert d.ceiling >= max(ev.dh(PROTEIN, "pepsin_only", decode(bounds, rng.random(4))) for _ in range(500))
+    assert design(ev, PROTEIN, "pepsin_only", d.ceiling - 0.005).status == "hit"
+
+
+def test_a_hit_is_the_cheapest_design_found_inside_the_window():
+    class NoCost(EngineEvaluator):
+        def cost(self, pathway, conditions):
+            return None
+
+    ev = EngineEvaluator()
+    cheap, plain = design(ev, PROTEIN, "intestinal", 0.15), design(NoCost(), PROTEIN, "intestinal", 0.15)
+    assert cheap.success and abs(cheap.predicted_dh - 0.15) <= TOL and plain.cost is None
+    assert cheap.cost < ev.cost("intestinal", plain.conditions)
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"dose": [[-10.0]]}, {"time": [-1.0]}, {"substrate_concentration": 0.0}, {"substrate_concentration": -5.0}, {"temperature": [-273.15]}, {"temperature": [-300.0]},
+     {"ph": [15.0]}, {"ph": [-1.0]}, {"dose": [[float("nan")]]}, {"time": [float("inf")]}],
+)
+def test_the_simulation_refuses_values_that_would_give_an_impossible_dh(over):
+    kw = dict(temperature=[37.0], ph=[8.0], time=[240.0], dose=[[10.0]], substrate_concentration=1000.0)
+    with pytest.raises(ValueError):
+        simulate_pathway("trypsin_only", PROTEIN, **{**kw, **over})
+    assert simulate_pathway("trypsin_only", PROTEIN, **{**kw, "dose": [[0.0]], "time": [0.0]}).degree_of_hydrolysis == 0

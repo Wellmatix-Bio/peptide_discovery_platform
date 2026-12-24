@@ -226,6 +226,10 @@ tests/fixtures/*
 !tests/fixtures/food/
 tests/fixtures/food/*
 !tests/fixtures/food/finished_run/
+!tests/fixtures/food/phase1/
+tests/fixtures/food/phase1/*
+!tests/fixtures/food/phase1/screening_scored.csv
+!tests/fixtures/food/phase1/screening_stage_a_sample.csv
 docs/FOOD_DEVELOPMENT_PLAN.md
 docs/FOOD_PIPELINE_PLAN.md
 src/pipeline/food/evidence/data/labeled_peptides_v1.csv

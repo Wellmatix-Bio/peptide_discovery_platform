@@ -9,12 +9,15 @@ It is a search procedure around a forward model you supply. It contains no model
 
 Input: `sequence`, `pathway`, `target` DH (0–1), `max_edits` (the mutation budget, 0 or more).
 Output (`Design`): per-stage conditions `(pH, temperature °C, time min, enzyme:substrate ratio)`, a list of swaps
-`[(position, new_residue)]`, the predicted DH, a success flag, a status, the number of forward-model calls and the seconds used.
+`[(position, new_residue)]`, the predicted DH, the ceiling (the most the conditions alone reach), a success flag, a status, the number of forward-model calls and the seconds used.
 
 Algorithm, in order:
+0. **Verdict check.** CMA-ES finds the ceiling: the highest DH the conditions reach for this protein and pathway. With `max_edits` 0 and a target above the ceiling (plus 1 pp), it stops here with `target_above_reachable`, the ceiling as the prediction and the conditions that reach it.
 1. **Conditions only.** CMA-ES (derivative-free) searches the condition box for DH = target. If it lands within ±1 pp (0.01), stop.
-2. **Add swaps if needed.** Find the maximum-DH conditions. At those conditions, greedily pick the single swap that raises DH most,
+2. **Add swaps if needed.** At the maximum-DH conditions from step 0, greedily pick the single swap that raises DH most,
    re-solve the conditions with warm-started CMA-ES, and repeat until the target is hit or `max_edits` swaps are used.
+
+3. **Cheapen.** If the evaluator has a `cost(pathway, conditions)`, CMA-ES restarts from the hit and lowers the cost while the DH stays within 0.9 of the tolerance. `EngineEvaluator` costs `(enzyme ratio × enzymes per stage × price) / max + total time / max time` (0 to 2) at one average price, `ENZYME_PRICE_PER_G`.
 
 Swaps are only tried when conditions alone cannot reach the target. Most targets need none.
 
@@ -48,22 +51,21 @@ Then `design(evaluator, sequence, pathway, target, max_edits=3, seed=0)`.
 
 These condition bounds are working placeholders, not laboratory limits. Replace them through `Evaluator.bounds` with your real limits.
 
-**Achievable DH without swaps** (516 food and reference proteins, within the bounds above):
-`pepsin_only` 0.135–0.326, `intestinal` 0.175–0.410, `gastric_to_intestinal` 0.215–0.454.
+**Achievable DH without swaps** (the 524 proteins of the food library, 37–974 residues, within the bounds above; forward model cutting only at Expasy sites; lowest to highest ceiling, with the median):
+`pepsin_only` 0.024–0.183 (median 0.070), `intestinal` 0.031–0.247 (median 0.084), `gastric_to_intestinal` 0.090–0.354 (median 0.140).
 Targets above a protein's ceiling can only be reached by swaps, and swaps add little (see limitations).
 
 ## Validation results
 
-Held-out test proteins (76 chains from families not used in tuning), 2,736 targets across the three pathways, budgets 0–5,
-targets drawn uniformly between 0.02 and the DH reachable within the budget:
+76 proteins drawn at random (seed 0) from the same food library, 12 targets each per pathway (2,736 in all), no swaps (budget 0),
+targets drawn uniformly between 0.02 and the protein's ceiling. These proteins are not held out from anything, and swap budgets 1–5 were not re-run:
 
 | Metric | Result |
 |---|---|
 | Success within ±1 pp | 100% |
-| Mean absolute DH error | 0.08 pp |
-| Targets that needed swaps | 5.7% (mean 0.06 swaps per target) |
-| Mean forward-model calls | about 207 |
-| Mean wall time | about 0.05 s with a fast (sub-millisecond) forward model; scales with its call time |
+| Mean / largest absolute DH error | 0.05 pp / 0.10 pp |
+| Mean forward-model calls | about 1,200 (the verdict check is most of them) |
+| Mean wall time | about 1.3 s per design on a loaded 16-process run, with a forward model of about 1 ms per call |
 
 Success is measured against the forward model's own prediction, not against laboratory measurements.
 

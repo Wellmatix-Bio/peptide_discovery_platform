@@ -6668,6 +6668,11 @@
             "title": "Bounds",
             "type": "array"
           },
+          "ceiling_dh_pct": {
+            "description": "The highest degree of hydrolysis this protein and pathway reach within the condition bounds, without swaps (a forward-model prediction). It is checked before the search: a target above it with `max_edits` 0 is answered at once as `target_above_reachable`.",
+            "title": "Ceiling Dh Pct",
+            "type": "number"
+          },
           "edited_sequence": {
             "anyOf": [
               {
@@ -6715,7 +6720,7 @@
             "type": "string"
           },
           "predicted_dh_pct": {
-            "description": "The forward model's prediction for the returned conditions and edits, not a measurement.",
+            "description": "The forward model's prediction for the returned conditions and edits, not a measurement. When the target is above the ceiling and no swaps are allowed, this is the ceiling and the conditions are the ones that reach it.",
             "title": "Predicted Dh Pct",
             "type": "number"
           },
@@ -6755,6 +6760,7 @@
           "pathway",
           "target_dh_pct",
           "predicted_dh_pct",
+          "ceiling_dh_pct",
           "error_pp",
           "stages",
           "edits",

@@ -33,7 +33,7 @@ import subprocess
 import sys
 
 #: From docs/BASELINE.md. Update BOTH together, never just this.
-EXPECTED = {"passed": 1371, "failed": 4, "errors": 0}
+EXPECTED = {"passed": 1372, "failed": 4, "errors": 0}
 
 #: THE BASELINE IS A PROPERTY OF AN ENVIRONMENT, NOT JUST OF THE CODE. A module the suite imports
 #: but that is not installed turns tests into collection ERRORS, and the count moves exactly as it
@@ -68,6 +68,7 @@ ASSUMED_IMPORTS = (
     "freesasa",
     "joblib",
     "rapidfuzz",
+    "pymmseqs",  # Without it the Linux clustering test skips, reducing the pass count by one.
     # rdkit was missing from this list and cost a red build. It is in requirements.txt, so CI has
     # it, and tests/unit/test_skin_sensitization_predictor.py imports it at module level -- which
     # means a venv without it SKIPS that whole module (pytest reports "1 skipped", not 12 tests)
@@ -115,8 +116,8 @@ def main() -> int:
         print(
             "This environment is missing modules the recorded baseline assumes:\n"
             f"  {', '.join(absent)}\n\n"
-            "Those would be counted as collection ERRORS and look identical to a regression.\n"
-            "Install them and run again; see the python job in .github/workflows/ci.yml.",
+            "Missing modules can cause collection errors or skipped tests.\n"
+            "Use the Linux environment from the python job in .github/workflows/ci.yml.",
             file=sys.stderr,
         )
         return 2

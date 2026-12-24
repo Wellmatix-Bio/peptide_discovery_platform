@@ -3802,6 +3802,11 @@ export interface components {
              */
             bounds: components["schemas"]["InverseDesignBounds"][];
             /**
+             * Ceiling Dh Pct
+             * @description The highest degree of hydrolysis this protein and pathway reach within the condition bounds, without swaps (a forward-model prediction). It is checked before the search: a target above it with `max_edits` 0 is answered at once as `target_above_reachable`.
+             */
+            ceiling_dh_pct: number;
+            /**
              * Edited Sequence
              * @description The sequence with the edits applied; null when there are none.
              */
@@ -3824,7 +3829,7 @@ export interface components {
             pathway: "pepsin_only" | "trypsin_only" | "chymotrypsin_only" | "intestinal" | "gastric_to_intestinal";
             /**
              * Predicted Dh Pct
-             * @description The forward model's prediction for the returned conditions and edits, not a measurement.
+             * @description The forward model's prediction for the returned conditions and edits, not a measurement. When the target is above the ceiling and no swaps are allowed, this is the ceiling and the conditions are the ones that reach it.
              */
             predicted_dh_pct: number;
             /** Seconds */
